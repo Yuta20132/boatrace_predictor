@@ -1,0 +1,21 @@
+services:
+  predictor:
+    build: .
+    working_dir: /app
+    entrypoint: ["python", "-m", "boatrace_predictor.cli"]
+    env_file:
+      - .env
+    volumes:
+      - ./src:/app/src
+      - ./configs:/app/configs
+      - ./tests:/app/tests
+      - ./data:/app/data
+      - ./artifacts:/app/artifacts
+    networks: [shared]
+    environment:
+      TZ: Asia/Tokyo
+
+networks:
+  shared:
+    external: true
+    name: ${DOCKER_NETWORK}

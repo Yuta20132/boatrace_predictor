@@ -1,0 +1,7 @@
+project:
+  name: boatrace_predictor
+  timezone: Asia/Tokyo
+
+database:
+  read_only: true
+  pool_pre_ping: true
