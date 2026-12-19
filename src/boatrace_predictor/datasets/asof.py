@@ -47,12 +47,18 @@ def select_latest_as_of(
     fetches: pl.DataFrame,
     keys: list[str],
     prediction_times: pl.DataFrame,
+    *,
+    enforce_prediction_cutoff: bool = True,
+    keep_available_at: bool = False,
 ) -> pl.DataFrame:
     """Keep the latest history row available at each race prediction time.
 
     Availability uses ``source_fetches.available_at_utc <= prediction_at_utc``.
     Ties on availability time are broken by larger ``fetch_id``.
     Unpublished fetches (NULL available_at) are ignored.
+
+    ``enforce_prediction_cutoff=False`` is reserved for the explicit exploratory
+    fallback. The default remains the strict point-in-time rule.
     """
     if history.height == 0:
         return history
@@ -74,16 +80,58 @@ def select_latest_as_of(
 
     joined = history.join(fetch_cols, on="fetch_id", how="inner")
     joined = joined.join(times, on="race_id", how="inner")
-    eligible = joined.filter(
-        pl.col("available_at_utc").is_not_null()
-        & pl.col("prediction_at_utc").is_not_null()
-        & (pl.col("available_at_utc") <= pl.col("prediction_at_utc"))
-    )
+    eligible_mask = pl.col("available_at_utc").is_not_null() & pl.col(
+        "prediction_at_utc"
+    ).is_not_null()
+    if enforce_prediction_cutoff:
+        eligible_mask = eligible_mask & (
+            pl.col("available_at_utc") <= pl.col("prediction_at_utc")
+        )
+    eligible = joined.filter(eligible_mask)
     if eligible.height == 0:
-        return history.head(0)
+        empty = history.head(0)
+        if keep_available_at and "available_at_utc" not in empty.columns:
+            return empty.with_columns(pl.lit(None).cast(pl.Datetime).alias("available_at_utc"))
+        return empty
 
-    return (
-        eligible.sort(["available_at_utc", "fetch_id"])
-        .unique(subset=keys, keep="last", maintain_order=True)
-        .drop([c for c in ("available_at_utc",) if c in eligible.columns])
+    selected = eligible.sort(["available_at_utc", "fetch_id"]).unique(
+        subset=keys, keep="last", maintain_order=True
     )
+    if keep_available_at:
+        return selected
+    return selected.drop([c for c in ("available_at_utc",) if c in selected.columns])
+
+
+def select_latest_with_exploratory_fallback(
+    history: pl.DataFrame,
+    fetches: pl.DataFrame,
+    keys: list[str],
+    prediction_times: pl.DataFrame,
+    *,
+    allow_after_prediction: bool,
+) -> pl.DataFrame:
+    """Prefer strict as-of rows, and only then fill missing keys from later bulk rows."""
+    asof = select_latest_as_of(
+        history,
+        fetches,
+        keys,
+        prediction_times,
+        keep_available_at=True,
+    )
+    if not allow_after_prediction or history.height == 0:
+        return asof
+
+    latest = select_latest_as_of(
+        history,
+        fetches,
+        keys,
+        prediction_times,
+        enforce_prediction_cutoff=False,
+        keep_available_at=True,
+    )
+    if asof.height == 0:
+        return latest
+    missing = latest.join(asof.select(keys).unique(), on=keys, how="anti")
+    if missing.height == 0:
+        return asof
+    return pl.concat([asof, missing], how="vertical_relaxed")
