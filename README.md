@@ -26,7 +26,7 @@
 
 設計書のロードマップでは、Phase 1 の完了条件を「Docker・uv・DB接続」とし、収集用テーブルを更新せず大村の1日分を取得できることとしています。
 
-現在の実装で使えるのは、共有MySQLへの読み取り専用接続と、場・日付を指定した1日分のレース取得です。データセット作成、学習、評価、推論、バックテストのCLIは設計書上の仕様案です。
+現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、および時点を指定したデータセット組み立てです。データセットはfixtureで結合・除外理由・期間分割を確認できます。学習、評価、推論、バックテストのCLIは設計書上の仕様案です。実データの除外件数や欠損率は、履歴行が揃うまで判断しません。
 
 ## リポジトリ構成
 
@@ -51,8 +51,18 @@ boatrace_predictor/
 │   ├── cli.py
 │   ├── config.py
 │   ├── database.py
-│   └── repositories/
-│       └── race.py
+│   ├── experiment_config.py
+│   ├── repositories/
+│   │   ├── race.py
+│   │   ├── snapshot.py
+│   │   └── frames.py
+│   ├── datasets/
+│   │   ├── builder.py
+│   │   ├── labels.py
+│   │   ├── splitter.py
+│   │   └── validator.py
+│   └── pipelines/
+│       └── build_dataset.py
 ├── tests/
 ├── documet/
 │   └── boatrace_predictor_design.md
@@ -62,12 +72,12 @@ boatrace_predictor/
 | パス | 内容 |
 |---|---|
 | `configs/` | 共通設定、LightGBM設定、実験 `v001_baseline` の条件 |
-| `src/boatrace_predictor/` | 設定読み込み、読み取り専用DB接続、レース取得、CLI |
-| `tests/` | Phase 1 の設定・リポジトリ・取得処理のテスト |
+| `src/boatrace_predictor/` | 設定読み込み、読み取り専用DB接続、レース取得、データセット組み立て、CLI |
+| `tests/` | 設定・リポジトリ・取得・データセットのテスト |
 | `documet/boatrace_predictor_design.md` | 初期設計書 |
 | `data/` / `artifacts/` | 中間データとモデル・評価結果。Git管理対象外 |
 
-設計書では、今後 `datasets/`、`features/`、`models/`、`training/`、`inference/`、`evaluation/`、`pipelines/`、`docs/` などを追加する構成を示しています。各ディレクトリの担当は設計書の「初期ファイル構成」を参照してください。
+設計書では、今後 `features/`、`models/`、`training/`、`inference/`、`evaluation/`、`docs/` などを追加する構成を示しています。各ディレクトリの担当は設計書の「初期ファイル構成」を参照してください。
 
 ## 開発環境
 
@@ -116,11 +126,12 @@ Compose は CLI をエントリーポイントにし、サブコマンドを直�
 
 ### 現在使えるコマンド
 
-接続確認と、大村の1日分取得です。日付を省略すると、その場で取得できる最新の開催日を使います。
+接続確認、大村の1日分取得、データセット組み立てです。日付を省略すると、その場で取得できる最新の開催日を使います。`dataset` は収集用テーブルを更新しません。
 
 ```bash
 docker compose run --rm predictor db-check
 docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml
 ```
 
 テストは CLI のエントリーポイントを上書きして実行します。
@@ -131,13 +142,12 @@ docker compose run --rm --entrypoint python predictor -m pytest
 
 ### 設計書の実行例（実装予定）
 
-設計書が示す学習・評価・推論の流れです。現時点では未実装です。
+設計書が示す学習・評価・推論の流れです。`dataset` 以外は現時点では未実装です。
 
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
 
 # 個別に実行
-docker compose run --rm predictor dataset --config "$CONFIG"
 docker compose run --rm predictor train --config "$CONFIG"
 
 # 学習完了時に出力された実行IDを指定する

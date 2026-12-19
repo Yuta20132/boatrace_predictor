@@ -17,16 +17,20 @@ class RaceRepository:
     def check_connection(self) -> dict[str, Any]:
         """Verify DB connectivity and read-only session mode."""
         with self._engine.connect() as conn:
-            row = conn.execute(
-                text(
-                    """
+            row = (
+                conn.execute(
+                    text(
+                        """
                     SELECT
                         DATABASE() AS db_name,
                         VERSION() AS db_version,
                         @@SESSION.transaction_read_only AS read_only
                     """
+                    )
                 )
-            ).mappings().one()
+                .mappings()
+                .one()
+            )
             return dict(row)
 
     def fetch_latest_race_date(self, stadium_number: int) -> date | None:
@@ -68,10 +72,14 @@ class RaceRepository:
             """
         )
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                query,
-                {"stadium_number": stadium_number, "race_date": race_date},
-            ).mappings().all()
+            rows = (
+                conn.execute(
+                    query,
+                    {"stadium_number": stadium_number, "race_date": race_date},
+                )
+                .mappings()
+                .all()
+            )
 
         if not rows:
             return pl.DataFrame(
