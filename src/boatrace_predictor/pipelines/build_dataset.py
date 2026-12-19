@@ -14,10 +14,12 @@ from boatrace_predictor.datasets.builder import build_race_dataset
 from boatrace_predictor.datasets.splitter import assign_splits, attach_split_to_entries
 from boatrace_predictor.datasets.validator import validate_dataset
 from boatrace_predictor.experiment_config import (
+    dataset_as_of_mode,
     dataset_date_bounds,
     load_experiment_config,
     parse_period,
 )
+from boatrace_predictor.features.builder import build_features
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 
 
@@ -25,7 +27,10 @@ from boatrace_predictor.repositories.snapshot import SnapshotRepository
 class DatasetPipelineResult:
     entries: pl.DataFrame
     races: pl.DataFrame
+    features: pl.DataFrame
     exclusion_counts: dict[str, int]
+    evaluation_counts: dict[str, int]
+    as_of_mode: str
     output_dir: Path | None
 
 
@@ -34,9 +39,11 @@ def run_build_dataset(
     config_path: Path,
     output_dir: Path | None = None,
     include_labels: bool = True,
+    as_of_mode: str | None = None,
 ) -> DatasetPipelineResult:
     config = load_experiment_config(config_path)
     dataset_cfg = config["dataset"]
+    mode = dataset_as_of_mode(config, as_of_mode)
     start_date, end_date = dataset_date_bounds(config)
     tables = SnapshotRepository(engine).fetch_dataset_tables(
         stadium_numbers=list(dataset_cfg["stadium_numbers"]),
@@ -48,6 +55,7 @@ def run_build_dataset(
         stadium_numbers=list(dataset_cfg["stadium_numbers"]),
         prediction_minutes_before_deadline=int(dataset_cfg["prediction_minutes_before_deadline"]),
         include_labels=include_labels,
+        as_of_mode=mode,
     )
     train = parse_period(dataset_cfg["train"])
     validation = parse_period(dataset_cfg["validation"])
@@ -65,6 +73,8 @@ def run_build_dataset(
         attach_split_to_entries(built.entries, races) if built.entries.height else built.entries
     )
     validate_dataset(entries, races)
+    feature_flags = {name: bool(value) for name, value in config["features"].items()}
+    features = build_features(entries, feature_flags).frame
 
     written_dir = None
     if output_dir is not None:
@@ -72,14 +82,17 @@ def run_build_dataset(
         written_dir.mkdir(parents=True, exist_ok=True)
         entries.write_parquet(written_dir / "entries.parquet")
         races.write_parquet(written_dir / "races.parquet")
+        features.write_parquet(written_dir / "features.parquet")
         payload = {
             "experiment": config["experiment"]["name"],
             "built_at_utc": datetime.now(UTC).isoformat(),
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
+            "as_of_mode": mode,
             "race_count": races.height,
             "entry_count": entries.height,
             "exclusion_counts": built.exclusion_counts,
+            "evaluation_counts": built.evaluation_counts,
         }
         (written_dir / "exclusions.json").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
@@ -89,6 +102,9 @@ def run_build_dataset(
     return DatasetPipelineResult(
         entries=entries,
         races=races,
+        features=features,
         exclusion_counts=built.exclusion_counts,
+        evaluation_counts=built.evaluation_counts,
+        as_of_mode=mode,
         output_dir=written_dir,
     )
