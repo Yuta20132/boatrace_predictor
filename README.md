@@ -139,7 +139,7 @@ Compose は CLI をエントリーポイントにし、サブコマンドを直�
 
 ### 現在使えるコマンド
 
-接続確認、大村の1日分取得、データセット組み立てです。日付を省略すると、その場で取得できる最新の開催日を使います。`dataset` は収集用テーブルを更新しません。
+接続確認、大村の1日分取得、データセット組み立て、および保存済みモデルを使う予測ジョブ骨格です。日付を省略すると、その場で取得できる最新の開催日を使います。`dataset` は収集用テーブルを更新しません。`predict-job` は欠損モデル、欠損入力、遅延、タイムアウトを記録します。保存済みの実モデルと締切前の行が揃うまでの配線確認であり、ミニPCでの本番推論完了を意味しません。
 
 既定は `strict` です。予測時刻より後に利用可能になった番組・展示・気象は使いません。確定版をレース後に一括取得した履歴は、`--as-of-mode exploratory` を付けたときだけ組み立てます。探索用の行は `evaluation_kind=exploratory_bulk` とし、締切前を再現できたレース（`reconstructed_pre_deadline`）とは件数を分けて出します。気象はどちらのモードでも `phase=preview` だけを使い、結果時点の気象は使いません。
 
@@ -148,6 +148,7 @@ docker compose run --rm predictor db-check
 docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --as-of-mode exploratory
+docker compose run --rm predictor predict-job --model-dir artifacts/models --stadium 24 --date 2026-12-19 --race 12
 ```
 
 テストは CLI のエントリーポイントを上書きして実行します。

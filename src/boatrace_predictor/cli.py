@@ -8,6 +8,7 @@ import typer
 from boatrace_predictor.config import Settings
 from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.predict_job import run_predict_job
 from boatrace_predictor.repositories.race import RaceRepository
 
 app = typer.Typer(help="Boatrace trifecta prediction CLI.")
@@ -107,6 +108,60 @@ def dataset(
     )
     if result.output_dir is not None:
         typer.echo(f"wrote={result.output_dir}")
+
+
+@app.command("predict-job")
+def predict_job(
+    model_dir: Path = typer.Option(
+        ...,
+        "--model-dir",
+        help="Directory with saved finish-order models.",
+    ),
+    stadium: int = typer.Option(24, "--stadium"),
+    race_date: str = typer.Option(..., "--date"),
+    race_number: int = typer.Option(..., "--race"),
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+        help="Experiment YAML path.",
+    ),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help="Default is strict. exploratory must be requested explicitly.",
+    ),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+    timeout_seconds: float | None = typer.Option(None, "--timeout-seconds"),
+    model_run: str | None = typer.Option(None, "--model-run"),
+) -> None:
+    """Run the predict-job skeleton for one race and record provenance."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_predict_job(
+            stadium=stadium,
+            race_date=date.fromisoformat(race_date),
+            race_number=race_number,
+            model_dir=model_dir,
+            engine=engine,
+            config_path=config,
+            as_of_mode=as_of_mode,
+            output_dir=output_dir,
+            timeout_seconds=timeout_seconds,
+            model_run=model_run,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"status={result.status} failure={result.failure_reason} "
+        f"delayed={result.delayed} missed_deadline={result.missed_deadline} "
+        f"as_of_mode={result.provenance.as_of_mode} "
+        f"combinations={len(result.probabilities)}"
+    )
+    if result.output_dir is not None:
+        typer.echo(f"wrote={result.output_dir}")
+    if result.status != "ok":
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
