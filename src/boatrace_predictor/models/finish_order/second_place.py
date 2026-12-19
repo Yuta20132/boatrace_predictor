@@ -29,9 +29,19 @@ class SecondPlaceModel:
         feature_columns: list[str],
         params: dict[str, Any],
         seed: int,
+        eval_features: pl.DataFrame | None = None,
+        eval_labels: list[int] | None = None,
     ) -> SecondPlaceModel:
         columns = feature_columns + [CONDITION_COLUMN]
-        model = train_binary_classifier(features, labels, columns, params, seed)
+        model = train_binary_classifier(
+            features,
+            labels,
+            columns,
+            params,
+            seed,
+            eval_features=eval_features,
+            eval_labels=eval_labels,
+        )
         return cls(model, columns)
 
     def predict_remaining(self, race_features: pl.DataFrame, first_entry: int) -> dict[int, float]:

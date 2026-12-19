@@ -1,0 +1,140 @@
+"""Train split-aware finish-order models and write a run artifact directory."""
+
+from __future__ import annotations
+
+import platform
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import polars as pl
+from sqlalchemy.engine import Engine
+
+from boatrace_predictor.config import Settings, load_yaml_config
+from boatrace_predictor.experiment_config import load_experiment_config
+from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.training.artifacts import (
+    git_commit,
+    new_run_id,
+    run_directory,
+    write_metadata,
+    write_resolved_config,
+)
+from boatrace_predictor.training.params import load_model_params
+from boatrace_predictor.training.trainer import (
+    save_feature_schema,
+    save_finish_order_models,
+    select_split_frames,
+    train_finish_order_models,
+)
+
+
+@dataclass(frozen=True)
+class TrainPipelineResult:
+    experiment: str
+    run_id: str
+    run_dir: Path
+    train_rows: int
+    validation_rows: int
+
+
+def _resolved_config(experiment_path: Path, experiment: dict[str, object]) -> dict[str, object]:
+    base_path = Path("configs/base.yaml")
+    resolved: dict[str, object] = {}
+    if base_path.exists():
+        resolved.update(load_yaml_config(base_path))
+    resolved.update(experiment)
+    resolved["source_experiment_path"] = str(experiment_path)
+    return resolved
+
+
+def run_train(
+    engine: Engine,
+    config_path: Path,
+    *,
+    artifact_dir: Path | None = None,
+    as_of_mode: str | None = None,
+    run_id: str | None = None,
+    dataset_dir: Path | None = None,
+) -> TrainPipelineResult:
+    experiment = load_experiment_config(config_path)
+    experiment_name = str(experiment["experiment"]["name"])
+    seed = int(experiment["experiment"].get("seed", 42))
+    params = load_model_params(config_path, experiment)
+    settings = Settings()
+    root = Path(artifact_dir) if artifact_dir is not None else Path(settings.artifact_dir)
+    run = run_id or new_run_id()
+    run_dir = run_directory(root, experiment_name, run)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    if dataset_dir is not None:
+        entries = pl.read_parquet(dataset_dir / "entries.parquet")
+        features = pl.read_parquet(dataset_dir / "features.parquet")
+        feature_columns = [c for c in features.columns if c != "race_id"]
+        dtypes = {name: str(features.schema[name]) for name in feature_columns}
+        exclusion_counts: dict[str, int] = {}
+        evaluation_counts: dict[str, int] = {}
+        race_count = int(entries["race_id"].n_unique()) if entries.height else 0
+    else:
+        built = run_build_dataset(engine, config_path, as_of_mode=as_of_mode)
+        entries = built.entries
+        feature_result = build_features(
+            entries,
+            {name: bool(value) for name, value in experiment["features"].items()},
+        )
+        features = feature_result.frame
+        feature_columns = feature_result.feature_columns
+        dtypes = feature_result.dtypes
+        exclusion_counts = built.exclusion_counts
+        evaluation_counts = built.evaluation_counts
+        race_count = built.races.height
+
+    train_entries, train_features = select_split_frames(entries, features, "train")
+    validation_entries, validation_features = select_split_frames(entries, features, "validation")
+    if train_entries.height == 0 or "is_trainable" not in train_entries.columns:
+        raise ValueError("no trainable labeled rows")
+    if train_entries.filter(pl.col("is_trainable")).height == 0:
+        raise ValueError("no trainable labeled rows")
+
+    models = train_finish_order_models(
+        train_entries,
+        train_features,
+        feature_columns,
+        params,
+        seed,
+        validation_entries=validation_entries if validation_entries.height else None,
+        validation_features=validation_features if validation_features.height else None,
+    )
+    model_dir = run_dir / "models"
+    save_finish_order_models(models, model_dir)
+    save_feature_schema(run_dir / "features.json", feature_columns, dtypes)
+    write_resolved_config(run_dir / "config.yaml", _resolved_config(config_path, experiment))
+    write_metadata(
+        run_dir / "metadata.json",
+        {
+            "experiment": experiment_name,
+            "run_id": run,
+            "git_commit": git_commit(),
+            "trained_at_utc": datetime.now(UTC).isoformat(),
+            "seed": seed,
+            "as_of_mode": as_of_mode or experiment.get("dataset", {}).get("as_of_mode", "strict"),
+            "python": platform.python_version(),
+            "race_count": race_count,
+            "train_entry_rows": train_entries.height,
+            "validation_entry_rows": validation_entries.height,
+            "exclusion_counts": exclusion_counts,
+            "evaluation_counts": evaluation_counts,
+            "model_params": params,
+            "dataset_dir": str(dataset_dir) if dataset_dir is not None else None,
+        },
+    )
+    (run_dir / "predictions").mkdir(exist_ok=True)
+    (run_dir / "reports").mkdir(exist_ok=True)
+    return TrainPipelineResult(
+        experiment=experiment_name,
+        run_id=run,
+        run_dir=run_dir,
+        train_rows=train_entries.height,
+        validation_rows=validation_entries.height,
+    )
