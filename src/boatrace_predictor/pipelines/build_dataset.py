@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import polars as pl
@@ -40,11 +40,13 @@ def run_build_dataset(
     output_dir: Path | None = None,
     include_labels: bool = True,
     as_of_mode: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> DatasetPipelineResult:
     config = load_experiment_config(config_path)
     dataset_cfg = config["dataset"]
     mode = dataset_as_of_mode(config, as_of_mode)
-    start_date, end_date = dataset_date_bounds(config)
+    start_date, end_date = dataset_date_bounds(config, start_date, end_date)
     tables = SnapshotRepository(engine).fetch_dataset_tables(
         stadium_numbers=list(dataset_cfg["stadium_numbers"]),
         start_date=start_date,
@@ -88,6 +90,7 @@ def run_build_dataset(
             "built_at_utc": datetime.now(UTC).isoformat(),
             "start_date": start_date.isoformat(),
             "end_date": end_date.isoformat(),
+            "include_labels": include_labels,
             "as_of_mode": mode,
             "race_count": races.height,
             "entry_count": entries.height,
