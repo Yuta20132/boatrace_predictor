@@ -218,6 +218,138 @@ def sample_tables() -> dict[str, pl.DataFrame]:
     }
 
 
+def bulk_historical_tables() -> dict[str, pl.DataFrame]:
+    """One reconstructed race and one race whose collector rows arrived after the deadline."""
+    tables = sample_tables()
+    race_id = 301
+    races = tables["races"].vstack(
+        pl.DataFrame(
+            {
+                "id": [race_id],
+                "race_date": [date(2024, 6, 1)],
+                "stadium_number": [24],
+                "race_number": [3],
+            }
+        )
+    )
+    race_entries = tables["race_entries"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [race_id] * 6,
+                "entry_number": [1, 2, 3, 4, 5, 6],
+            }
+        )
+    )
+    fetches = tables["source_fetches"].vstack(
+        pl.DataFrame(
+            {
+                "id": [8, 9],
+                "source_kind": ["open_api", "open_api"],
+                "fetched_at_utc": [_dt("2024-06-02T00:00:00"), _dt("2024-06-02T01:00:00")],
+                "available_at_utc": [_dt("2024-06-02T00:00:00"), _dt("2024-06-02T01:00:00")],
+            }
+        )
+    )
+    race_programs = tables["race_programs"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [race_id],
+                "fetch_id": [8],
+                "closed_at_utc": [_dt("2024-06-01T03:30:00")],
+                "grade_number": [1],
+                "distance_m": [1800],
+                "day_number": [1],
+                "is_night": [False],
+            }
+        )
+    )
+
+    program_rows = []
+    preview_rows = []
+    result_rows = []
+    source_program = tables["entry_programs"].filter(pl.col("race_id") == 101)
+    for row in source_program.iter_rows(named=True):
+        copied = dict(row)
+        copied["race_id"] = race_id
+        copied["fetch_id"] = 8
+        program_rows.append(copied)
+        preview_rows.append(
+            {
+                "race_id": race_id,
+                "entry_number": row["entry_number"],
+                "fetch_id": 8,
+                "exhibition_course": row["entry_number"],
+                "exhibition_st": 0.14,
+                "exhibition_time_sec": 6.80 + row["entry_number"] * 0.01,
+                "weight_kg": 52.0,
+                "weight_adjustment_kg": 0.0,
+                "tilt_deg": -0.5,
+            }
+        )
+        result_rows.append(
+            {
+                "race_id": race_id,
+                "entry_number": row["entry_number"],
+                "fetch_id": 9,
+                "place_code": row["entry_number"],
+                "place_label": str(row["entry_number"]),
+            }
+        )
+
+    weather = tables["race_weather"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [race_id, race_id],
+                "fetch_id": [8, 9],
+                "phase": ["preview", "result"],
+                "weather_number": [1, 1],
+                "wind_speed_mps": [4, 11],
+                "wind_direction_number": [2, 8],
+                "wave_height_cm": [3, 9],
+                "air_temperature_c": [21.0, 22.0],
+                "water_temperature_c": [19.0, 20.0],
+            }
+        )
+    )
+    conditions = tables["race_conditions"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [race_id],
+                "fetch_id": [8],
+                "is_cancelled": [False],
+                "withdrawn_entries": [None],
+                "race_status": ["held"],
+            }
+        )
+    )
+    race_results = tables["race_results"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [race_id],
+                "fetch_id": [9],
+                "result_status": ["confirmed"],
+                "remarks": [None],
+            }
+        )
+    )
+
+    tables.update(
+        {
+            "races": races,
+            "race_entries": race_entries,
+            "source_fetches": fetches,
+            "race_programs": race_programs,
+            "entry_programs": tables["entry_programs"].vstack(pl.DataFrame(program_rows)),
+            "entry_previews": tables["entry_previews"].vstack(pl.DataFrame(preview_rows)),
+            "race_weather": weather,
+            "race_conditions": conditions,
+            "race_results": race_results,
+            "entry_results": tables["entry_results"].vstack(pl.DataFrame(result_rows)),
+        }
+    )
+    return tables
+
+
 def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> None:
     """Create a SQLite subset of collector tables and insert fixture rows."""
     ddl = [

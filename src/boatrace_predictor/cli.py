@@ -72,20 +72,38 @@ def dataset(
         "--output-dir",
         help="Directory for Parquet output. Defaults to DATA_DIR/processed/<experiment>.",
     ),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help=(
+            "Point-in-time mode: strict (default) keeps available_at_utc <= "
+            "prediction_at_utc. exploratory builds from later bulk historical rows "
+            "and labels them separately from reconstructed pre-deadline rows."
+        ),
+    ),
 ) -> None:
     """Build a point-in-time dataset with read-only queries."""
     settings = Settings()
     engine = create_readonly_engine(settings)
     target = output_dir
     if target is None:
-        from boatrace_predictor.experiment_config import load_experiment_config
+        from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 
-        experiment_name = load_experiment_config(config)["experiment"]["name"]
+        experiment = load_experiment_config(config)
+        experiment_name = experiment["experiment"]["name"]
+        mode = dataset_as_of_mode(experiment, as_of_mode)
         target = Path(settings.data_dir) / "processed" / experiment_name
-    result = run_build_dataset(engine, config, output_dir=target)
+        if mode != "strict":
+            target = target / mode
+    try:
+        result = run_build_dataset(engine, config, output_dir=target, as_of_mode=as_of_mode)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     typer.echo(
-        f"races={result.races.height} entries={result.entries.height} "
-        f"exclusions={result.exclusion_counts}"
+        f"as_of_mode={result.as_of_mode} races={result.races.height} "
+        f"entries={result.entries.height} features={result.features.height} "
+        f"exclusions={result.exclusion_counts} "
+        f"evaluation={result.evaluation_counts}"
     )
     if result.output_dir is not None:
         typer.echo(f"wrote={result.output_dir}")
