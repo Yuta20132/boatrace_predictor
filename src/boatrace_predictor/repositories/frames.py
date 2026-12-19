@@ -40,7 +40,9 @@ def rows_to_frame(
             elif isinstance(value, (list, dict)):
                 item[key] = str(value)
         normalized.append(item)
-    frame = pl.DataFrame(normalized)
+    # Scan every row so mixed NULL / string columns such as race_results.remarks
+    # are not inferred from the leading NULL-only sample.
+    frame = pl.DataFrame(normalized, infer_schema_length=None)
     casts = [_cast_expr(name, dtype, frame) for name, dtype in schema.items()]
     return frame.with_columns(casts).select(list(schema))
 
