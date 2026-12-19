@@ -12,7 +12,11 @@ from boatrace_predictor.datasets.modes import (
     EVALUATION_RECONSTRUCTED,
 )
 from boatrace_predictor.features.builder import build_features
-from tests.fixtures.sample_tables import bulk_historical_tables, sample_tables
+from tests.fixtures.sample_tables import (
+    bulk_historical_tables,
+    bulk_missing_result_tables,
+    sample_tables,
+)
 
 V001_FLAGS = {
     "basic": True,
@@ -123,3 +127,36 @@ def test_exploratory_features_are_built_from_late_bulk_rows() -> None:
     assert strict_features.frame["national_win_rate"].null_count() == 6
     assert exploratory_features.frame["national_win_rate"].null_count() == 0
     assert exploratory_features.frame["exhibition_time_sec"].to_list()[0] == 6.81
+
+
+def test_exploratory_labels_keep_null_reason_then_missing_result() -> None:
+    tables = bulk_missing_result_tables(completed_races=120)
+    result = build_race_dataset(
+        tables,
+        stadium_numbers=[24],
+        include_labels=True,
+        as_of_mode=AS_OF_MODE_EXPLORATORY,
+    )
+    reasons = result.races.sort("race_id")["exclusion_reason"].to_list()
+    assert reasons[:120] == [None] * 120
+    assert reasons[-1] == "missing_result"
+    assert result.races.schema["exclusion_reason"] == pl.String
+    assert result.exclusion_counts["missing_result"] == 1
+    assert result.exclusion_counts["eligible_trainable"] == 120
+    assert result.evaluation_counts[EVALUATION_EXPLORATORY] == 121
+    features = build_features(result.entries, V001_FLAGS)
+    assert features.frame.height == result.entries.height
+    assert features.frame["national_win_rate"].null_count() == 0
+
+
+def test_strict_mode_on_bulk_missing_result_fixture_still_uses_missing_deadline() -> None:
+    result = build_race_dataset(
+        bulk_missing_result_tables(completed_races=120),
+        stadium_numbers=[24],
+        include_labels=True,
+        as_of_mode=AS_OF_MODE_STRICT,
+    )
+    reasons = set(result.races["exclusion_reason"].to_list())
+    assert reasons == {"missing_deadline"}
+    assert result.evaluation_counts[EVALUATION_EXPLORATORY] == 0
+    assert result.races["prediction_at_utc"].null_count() == result.races.height

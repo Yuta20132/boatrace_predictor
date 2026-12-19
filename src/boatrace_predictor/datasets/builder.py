@@ -63,6 +63,25 @@ WEATHER_COLUMNS = [
     "air_temperature_c",
     "water_temperature_c",
 ]
+ELIGIBILITY_SCHEMA = {
+    "race_id": pl.Int64,
+    "race_date": pl.Date,
+    "stadium_number": pl.Int64,
+    "race_number": pl.Int64,
+    "prediction_at_utc": pl.Datetime,
+    "closed_at_utc": pl.Datetime,
+    "closed_at_utc_first": pl.Datetime,
+    "deadline_changed": pl.Boolean,
+    "entry_count": pl.Int64,
+    "withdrawn_entries": pl.List(pl.Int64),
+    "is_predictable": pl.Boolean,
+    "is_trainable": pl.Boolean,
+    "exclusion_reason": pl.String,
+    "exclusion_reasons": pl.List(pl.String),
+    "first_place": pl.Int64,
+    "second_place": pl.Int64,
+    "third_place": pl.Int64,
+}
 
 
 @dataclass(frozen=True)
@@ -211,16 +230,9 @@ def _eligibility_rows(
             }
         )
     return (
-        pl.DataFrame(rows)
+        pl.DataFrame(rows, schema=ELIGIBILITY_SCHEMA)
         if rows
-        else pl.DataFrame(
-            schema={
-                "race_id": pl.Int64,
-                "is_predictable": pl.Boolean,
-                "is_trainable": pl.Boolean,
-                "exclusion_reason": pl.String,
-            }
-        )
+        else pl.DataFrame(schema=ELIGIBILITY_SCHEMA)
     )
 
 

@@ -350,6 +350,160 @@ def bulk_historical_tables() -> dict[str, pl.DataFrame]:
     return tables
 
 
+def bulk_missing_result_tables(completed_races: int = 120) -> dict[str, pl.DataFrame]:
+    """Bulk Omura races fetched after the deadline, with a late missing_result race.
+
+    The first ``completed_races`` rows have an empty exclusion reason. The last
+    race has no result, so labels produce ``missing_result``. Polars infers
+    schema from the first 100 rows, so this mix must stay readable.
+    """
+    race_date = date(2026, 11, 15)
+    closed_at = _dt("2026-11-15T03:30:00")
+    program_fetch = 20
+    result_fetch = 21
+    race_ids = list(range(1000, 1000 + completed_races + 1))
+    missing_race_id = race_ids[-1]
+
+    races = pl.DataFrame(
+        {
+            "id": race_ids,
+            "race_date": [race_date] * len(race_ids),
+            "stadium_number": [24] * len(race_ids),
+            "race_number": list(range(1, len(race_ids) + 1)),
+        }
+    )
+    stadiums = pl.DataFrame({"stadium_number": [24], "name": ["大村"]})
+    fetches = pl.DataFrame(
+        {
+            "id": [program_fetch, result_fetch],
+            "source_kind": ["open_api", "open_api"],
+            "fetched_at_utc": [_dt("2026-11-16T00:00:00"), _dt("2026-11-16T01:00:00")],
+            "available_at_utc": [_dt("2026-11-16T00:00:00"), _dt("2026-11-16T01:00:00")],
+        }
+    )
+
+    entry_rows = []
+    program_rows = []
+    preview_rows = []
+    result_rows = []
+    race_program_rows = []
+    weather_rows = []
+    condition_rows = []
+    race_result_rows = []
+    for race_id in race_ids:
+        race_program_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": program_fetch,
+                "closed_at_utc": closed_at,
+                "grade_number": 1,
+                "distance_m": 1800,
+                "day_number": 1,
+                "is_night": False,
+            }
+        )
+        weather_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": program_fetch,
+                "phase": "preview",
+                "weather_number": 1,
+                "wind_speed_mps": 3,
+                "wind_direction_number": 2,
+                "wave_height_cm": 2,
+                "air_temperature_c": 18.0,
+                "water_temperature_c": 16.0,
+            }
+        )
+        condition_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": program_fetch,
+                "is_cancelled": False,
+                "withdrawn_entries": None,
+                "race_status": "held",
+            }
+        )
+        if race_id != missing_race_id:
+            race_result_rows.append(
+                {
+                    "race_id": race_id,
+                    "fetch_id": result_fetch,
+                    "result_status": "confirmed",
+                    "remarks": None,
+                }
+            )
+        for entry in range(1, 7):
+            entry_rows.append({"race_id": race_id, "entry_number": entry})
+            program_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": program_fetch,
+                    "racer_number": 4000 + entry,
+                    "rank_number": entry,
+                    "branch_number": 1,
+                    "birthplace_number": 1,
+                    "age": 30 + entry,
+                    "weight_kg": 52.0,
+                    "flying_count": 0,
+                    "late_count": 0,
+                    "average_st": 0.16,
+                    "national_win_rate": 7.0 - entry * 0.1,
+                    "local_win_rate": 6.5 - entry * 0.1,
+                    "national_top_2_percent": 40.0,
+                    "national_top_3_percent": 55.0,
+                    "local_top_2_percent": 38.0,
+                    "local_top_3_percent": 50.0,
+                    "motor_number": 10 + entry,
+                    "boat_number": 20 + entry,
+                    "motor_top_2_percent": 35.0,
+                    "motor_top_3_percent": 50.0,
+                    "boat_top_2_percent": 34.0,
+                    "boat_top_3_percent": 48.0,
+                    "motor_id": None,
+                    "boat_id": None,
+                }
+            )
+            preview_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": program_fetch,
+                    "exhibition_course": entry,
+                    "exhibition_st": 0.15,
+                    "exhibition_time_sec": 6.70 + entry * 0.01,
+                    "weight_kg": 52.0,
+                    "weight_adjustment_kg": 0.0,
+                    "tilt_deg": -0.5,
+                }
+            )
+            if race_id != missing_race_id:
+                result_rows.append(
+                    {
+                        "race_id": race_id,
+                        "entry_number": entry,
+                        "fetch_id": result_fetch,
+                        "place_code": entry,
+                        "place_label": str(entry),
+                    }
+                )
+
+    return {
+        "stadiums": stadiums,
+        "races": races,
+        "race_entries": pl.DataFrame(entry_rows),
+        "source_fetches": fetches,
+        "race_programs": pl.DataFrame(race_program_rows),
+        "entry_programs": pl.DataFrame(program_rows),
+        "entry_previews": pl.DataFrame(preview_rows),
+        "race_weather": pl.DataFrame(weather_rows),
+        "race_conditions": pl.DataFrame(condition_rows),
+        "race_results": pl.DataFrame(race_result_rows),
+        "entry_results": pl.DataFrame(result_rows),
+    }
+
+
 def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> None:
     """Create a SQLite subset of collector tables and insert fixture rows."""
     ddl = [
