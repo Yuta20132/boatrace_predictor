@@ -10,6 +10,7 @@ from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.predict import run_predict
+from boatrace_predictor.pipelines.run import run_experiment
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
 
@@ -230,6 +231,35 @@ def predict(
     )
     if result.output_path is not None:
         typer.echo(f"wrote={result.output_path}")
+
+
+@app.command("run")
+def run(
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+    ),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    data_dir: Path | None = typer.Option(None, "--data-dir"),
+    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+) -> None:
+    """Build a dataset, train, and evaluate under one run ID."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_experiment(
+            engine,
+            config,
+            artifact_dir=artifact_dir,
+            data_dir=data_dir,
+            as_of_mode=as_of_mode,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"races={result.race_count} wrote={result.run_dir}"
+    )
 
 
 if __name__ == "__main__":
