@@ -6,7 +6,11 @@ from sqlalchemy import create_engine
 
 from boatrace_predictor.datasets.modes import EVALUATION_EXPLORATORY, EVALUATION_RECONSTRUCTED
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
-from tests.fixtures.sample_tables import bulk_historical_tables, write_tables_to_sqlite
+from tests.fixtures.sample_tables import (
+    bulk_historical_tables,
+    bulk_missing_result_tables,
+    write_tables_to_sqlite,
+)
 
 CONFIG = Path("configs/experiments/v001_baseline.yaml")
 
@@ -41,3 +45,26 @@ def test_pipeline_strict_default_and_exploratory_counts(tmp_path: Path) -> None:
     assert '"as_of_mode": "exploratory"' in written
     assert EVALUATION_EXPLORATORY in written
     assert (tmp_path / "exploratory" / "features.parquet").exists()
+
+
+def test_pipeline_exploratory_completes_when_later_race_is_missing_result(
+    tmp_path: Path,
+) -> None:
+    engine = create_engine("sqlite:///:memory:", future=True)
+    write_tables_to_sqlite(engine, bulk_missing_result_tables(completed_races=120))
+    result = run_build_dataset(
+        engine,
+        CONFIG,
+        output_dir=tmp_path / "exploratory-missing-result",
+        as_of_mode="exploratory",
+    )
+    reasons = result.races.sort("race_id")["exclusion_reason"].to_list()
+    assert reasons[:120] == [None] * 120
+    assert reasons[-1] == "missing_result"
+    assert result.exclusion_counts["missing_result"] == 1
+    assert result.features.height == result.entries.height
+    written = (tmp_path / "exploratory-missing-result" / "exclusions.json").read_text(
+        encoding="utf-8"
+    )
+    assert '"missing_result": 1' in written
+    assert (tmp_path / "exploratory-missing-result" / "features.parquet").exists()
