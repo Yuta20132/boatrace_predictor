@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import polars as pl
 
 from boatrace_predictor.datasets.asof import ensure_datetime_column, parse_utc_datetime
+from boatrace_predictor.datasets.modes import AS_OF_MODE_EXPLORATORY, normalize_as_of_mode
 
 
 def _program_versions(programs: pl.DataFrame, fetches: pl.DataFrame) -> pl.DataFrame:
@@ -37,23 +38,30 @@ def resolve_prediction_times(
     programs: pl.DataFrame,
     fetches: pl.DataFrame,
     minutes_before_deadline: int,
+    as_of_mode: str = "strict",
 ) -> pl.DataFrame:
     """Compute prediction_at_utc from the deadline known at that prediction time.
 
     The race date is a JST calendar date. The deadline is already stored in UTC.
     Prediction time is the known deadline minus ``minutes_before_deadline``.
     The first published deadline is retained so later changes can be recorded.
+
+    Strict mode leaves ``prediction_at_utc`` empty when no program version was
+    available by the candidate prediction time. Exploratory mode may fall back
+    to a later published deadline and marks that deadline as not known before
+    the prediction time.
     """
+    mode = normalize_as_of_mode(as_of_mode)
+    empty_schema = {
+        "race_id": pl.Int64,
+        "prediction_at_utc": pl.Datetime,
+        "closed_at_utc": pl.Datetime,
+        "closed_at_utc_first": pl.Datetime,
+        "deadline_changed": pl.Boolean,
+        "deadline_known_before_prediction": pl.Boolean,
+    }
     if races.height == 0:
-        return pl.DataFrame(
-            schema={
-                "race_id": pl.Int64,
-                "prediction_at_utc": pl.Datetime,
-                "closed_at_utc": pl.Datetime,
-                "closed_at_utc_first": pl.Datetime,
-                "deadline_changed": pl.Boolean,
-            }
-        )
+        return pl.DataFrame(schema=empty_schema)
 
     versions = _program_versions(programs, fetches) if programs.height else programs.head(0)
     by_race: dict[int, list[dict[str, object]]] = {}
@@ -97,6 +105,22 @@ def resolve_prediction_times(
                 if known_deadline is not None:
                     prediction_at = known_deadline - delta
 
+        deadline_known = prediction_at is not None
+        if (
+            prediction_at is None
+            and mode == AS_OF_MODE_EXPLORATORY
+            and race_versions
+        ):
+            latest_closed = None
+            for row in race_versions:
+                closed = row["closed_at_utc"]
+                if isinstance(closed, datetime):
+                    latest_closed = closed
+            if latest_closed is not None:
+                known_deadline = latest_closed
+                prediction_at = latest_closed - delta
+                deadline_known = False
+
         records.append(
             {
                 "race_id": int(race_id),
@@ -108,6 +132,7 @@ def resolve_prediction_times(
                     and known_deadline is not None
                     and first_deadline != known_deadline
                 ),
+                "deadline_known_before_prediction": deadline_known,
             }
         )
 
@@ -117,4 +142,5 @@ def resolve_prediction_times(
         pl.col("closed_at_utc").cast(pl.Datetime),
         pl.col("closed_at_utc_first").cast(pl.Datetime),
         pl.col("deadline_changed").cast(pl.Boolean),
+        pl.col("deadline_known_before_prediction").cast(pl.Boolean),
     )

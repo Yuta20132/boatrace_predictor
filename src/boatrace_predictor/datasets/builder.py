@@ -6,10 +6,16 @@ from dataclasses import dataclass
 
 import polars as pl
 
-from boatrace_predictor.datasets.asof import select_latest_as_of
+from boatrace_predictor.datasets.asof import select_latest_with_exploratory_fallback
 from boatrace_predictor.datasets.conditions import is_cancelled_condition, parse_withdrawn_entries
 from boatrace_predictor.datasets.deadlines import resolve_prediction_times
 from boatrace_predictor.datasets.labels import attach_finish_labels, race_label_table
+from boatrace_predictor.datasets.modes import (
+    AS_OF_MODE_EXPLORATORY,
+    EVALUATION_EXPLORATORY,
+    EVALUATION_RECONSTRUCTED,
+    normalize_as_of_mode,
+)
 
 PROGRAM_COLUMNS = [
     "grade_number",
@@ -57,6 +63,25 @@ WEATHER_COLUMNS = [
     "air_temperature_c",
     "water_temperature_c",
 ]
+ELIGIBILITY_SCHEMA = {
+    "race_id": pl.Int64,
+    "race_date": pl.Date,
+    "stadium_number": pl.Int64,
+    "race_number": pl.Int64,
+    "prediction_at_utc": pl.Datetime,
+    "closed_at_utc": pl.Datetime,
+    "closed_at_utc_first": pl.Datetime,
+    "deadline_changed": pl.Boolean,
+    "entry_count": pl.Int64,
+    "withdrawn_entries": pl.List(pl.Int64),
+    "is_predictable": pl.Boolean,
+    "is_trainable": pl.Boolean,
+    "exclusion_reason": pl.String,
+    "exclusion_reasons": pl.List(pl.String),
+    "first_place": pl.Int64,
+    "second_place": pl.Int64,
+    "third_place": pl.Int64,
+}
 
 
 @dataclass(frozen=True)
@@ -66,6 +91,8 @@ class DatasetBuildResult:
     entries: pl.DataFrame
     races: pl.DataFrame
     exclusion_counts: dict[str, int]
+    evaluation_counts: dict[str, int]
+    as_of_mode: str
 
 
 def _cast_ids(df: pl.DataFrame) -> pl.DataFrame:
@@ -203,16 +230,78 @@ def _eligibility_rows(
             }
         )
     return (
-        pl.DataFrame(rows)
+        pl.DataFrame(rows, schema=ELIGIBILITY_SCHEMA)
         if rows
-        else pl.DataFrame(
-            schema={
-                "race_id": pl.Int64,
-                "is_predictable": pl.Boolean,
-                "is_trainable": pl.Boolean,
-                "exclusion_reason": pl.String,
-            }
+        else pl.DataFrame(schema=ELIGIBILITY_SCHEMA)
+    )
+
+
+def count_evaluation_kinds(races: pl.DataFrame) -> dict[str, int]:
+    counts = {EVALUATION_RECONSTRUCTED: 0, EVALUATION_EXPLORATORY: 0}
+    if races.height == 0 or "evaluation_kind" not in races.columns:
+        return counts
+    for kind in races["evaluation_kind"].to_list():
+        if kind in counts:
+            counts[str(kind)] += 1
+    return counts
+
+
+def _late_race_ids(selected: pl.DataFrame, prediction_times: pl.DataFrame) -> set[int]:
+    if selected.height == 0 or "available_at_utc" not in selected.columns:
+        return set()
+    times = prediction_times.select("race_id", "prediction_at_utc")
+    joined = selected.join(times, on="race_id", how="inner")
+    late = joined.filter(
+        pl.col("available_at_utc").is_not_null()
+        & pl.col("prediction_at_utc").is_not_null()
+        & (pl.col("available_at_utc") > pl.col("prediction_at_utc"))
+    )
+    if late.height == 0:
+        return set()
+    return {int(v) for v in late["race_id"].unique().to_list()}
+
+
+def _attach_evaluation_labels(
+    races: pl.DataFrame,
+    prediction_times: pl.DataFrame,
+    late_race_ids: set[int],
+    as_of_mode: str,
+) -> pl.DataFrame:
+    if races.height == 0:
+        return races.with_columns(
+            pl.lit(as_of_mode).alias("as_of_mode"),
+            pl.lit(None).cast(pl.String).alias("evaluation_kind"),
+            pl.lit(None).cast(pl.Boolean).alias("inputs_known_before_deadline"),
+            pl.lit(None).cast(pl.Boolean).alias("deadline_known_before_prediction"),
+            pl.lit(False).alias("used_late_available_at"),
         )
+
+    labeled = races.join(
+        prediction_times.select("race_id", "deadline_known_before_prediction"),
+        on="race_id",
+        how="left",
+    )
+    late_ids = sorted(late_race_ids)
+    labeled = labeled.with_columns(
+        pl.lit(as_of_mode).alias("as_of_mode"),
+        pl.col("race_id").is_in(late_ids).alias("used_late_available_at")
+        if late_ids
+        else pl.lit(False).alias("used_late_available_at"),
+    )
+    labeled = labeled.with_columns(
+        (
+            pl.col("prediction_at_utc").is_not_null()
+            & pl.col("deadline_known_before_prediction").fill_null(False)
+            & ~pl.col("used_late_available_at")
+        ).alias("inputs_known_before_deadline")
+    )
+    return labeled.with_columns(
+        pl.when(pl.col("prediction_at_utc").is_null())
+        .then(None)
+        .when(pl.col("inputs_known_before_deadline"))
+        .then(pl.lit(EVALUATION_RECONSTRUCTED))
+        .otherwise(pl.lit(EVALUATION_EXPLORATORY))
+        .alias("evaluation_kind")
     )
 
 
@@ -238,8 +327,16 @@ def build_race_dataset(
     stadium_numbers: list[int],
     prediction_minutes_before_deadline: int = 5,
     include_labels: bool = True,
+    as_of_mode: str = "strict",
 ) -> DatasetBuildResult:
-    """Join collector tables into one row per race entry at the prediction time."""
+    """Join collector tables into one row per race entry at the prediction time.
+
+    The default ``strict`` mode keeps ``available_at_utc <= prediction_at_utc``.
+    ``exploratory`` keeps that rule when reconstruction is possible, and only
+    then fills missing keys from later bulk rows labeled as exploratory.
+    """
+    mode = normalize_as_of_mode(as_of_mode)
+    allow_after_prediction = mode == AS_OF_MODE_EXPLORATORY
     races = _cast_ids(tables["races"])
     if stadium_numbers:
         races = races.filter(pl.col("stadium_number").is_in(stadium_numbers))
@@ -271,35 +368,75 @@ def build_race_dataset(
         programs,
         fetches,
         prediction_minutes_before_deadline,
+        as_of_mode=mode,
     )
 
     asof_programs = (
-        select_latest_as_of(programs, fetches, ["race_id"], prediction_times)
+        select_latest_with_exploratory_fallback(
+            programs,
+            fetches,
+            ["race_id"],
+            prediction_times,
+            allow_after_prediction=allow_after_prediction,
+        )
         if programs.height
         else programs
     )
     asof_entry_programs = (
-        select_latest_as_of(entry_programs, fetches, ["race_id", "entry_number"], prediction_times)
+        select_latest_with_exploratory_fallback(
+            entry_programs,
+            fetches,
+            ["race_id", "entry_number"],
+            prediction_times,
+            allow_after_prediction=allow_after_prediction,
+        )
         if entry_programs.height
         else entry_programs
     )
     asof_previews = (
-        select_latest_as_of(previews, fetches, ["race_id", "entry_number"], prediction_times)
+        select_latest_with_exploratory_fallback(
+            previews,
+            fetches,
+            ["race_id", "entry_number"],
+            prediction_times,
+            allow_after_prediction=allow_after_prediction,
+        )
         if previews.height
         else previews
     )
     if weather.height and "phase" in weather.columns:
         weather = weather.filter(pl.col("phase") == "preview")
     asof_weather = (
-        select_latest_as_of(weather, fetches, ["race_id"], prediction_times)
+        select_latest_with_exploratory_fallback(
+            weather,
+            fetches,
+            ["race_id"],
+            prediction_times,
+            allow_after_prediction=allow_after_prediction,
+        )
         if weather.height
         else weather
     )
     asof_conditions = (
-        select_latest_as_of(conditions, fetches, ["race_id"], prediction_times)
+        select_latest_with_exploratory_fallback(
+            conditions,
+            fetches,
+            ["race_id"],
+            prediction_times,
+            allow_after_prediction=allow_after_prediction,
+        )
         if conditions.height
         else conditions
     )
+    late_race_ids = set()
+    for selected in (
+        asof_programs,
+        asof_entry_programs,
+        asof_previews,
+        asof_weather,
+        asof_conditions,
+    ):
+        late_race_ids.update(_late_race_ids(selected, prediction_times))
 
     entries = _race_spine(races, stadiums, race_entries)
     entries = entries.join(
@@ -355,9 +492,25 @@ def build_race_dataset(
         labels,
         include_labels,
     )
+    race_summary = _attach_evaluation_labels(
+        race_summary,
+        prediction_times,
+        late_race_ids,
+        mode,
+    )
     if race_summary.height:
         entries = entries.join(
-            race_summary.select("race_id", "is_predictable", "is_trainable", "exclusion_reason"),
+            race_summary.select(
+                "race_id",
+                "is_predictable",
+                "is_trainable",
+                "exclusion_reason",
+                "as_of_mode",
+                "evaluation_kind",
+                "inputs_known_before_deadline",
+                "deadline_known_before_prediction",
+                "used_late_available_at",
+            ),
             on="race_id",
             how="left",
         )
@@ -366,4 +519,6 @@ def build_race_dataset(
         entries=entries,
         races=race_summary,
         exclusion_counts=count_exclusions(race_summary),
+        evaluation_counts=count_evaluation_kinds(race_summary),
+        as_of_mode=mode,
     )
