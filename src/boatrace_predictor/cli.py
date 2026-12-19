@@ -8,6 +8,7 @@ import typer
 from boatrace_predictor.config import Settings
 from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
 
@@ -150,6 +151,39 @@ def train(
         f"experiment={result.experiment} run_id={result.run_id} "
         f"train_rows={result.train_rows} validation_rows={result.validation_rows} "
         f"wrote={result.run_dir}"
+    )
+
+
+@app.command("evaluate")
+def evaluate(
+    experiment: str = typer.Option("v001_baseline", "--experiment", help="Experiment name."),
+    run_id: str = typer.Option(..., "--run-id", help="Training run ID."),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    config: Path | None = typer.Option(None, "--config"),
+    split: str = typer.Option("test", "--split", help="Split to score: validation or test."),
+    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+    dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
+) -> None:
+    """Score a saved run on labeled races from one split."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_evaluate(
+            engine,
+            experiment,
+            run_id,
+            artifact_dir=artifact_dir,
+            config_path=config,
+            split=split,
+            as_of_mode=as_of_mode,
+            dataset_dir=dataset_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"races={result.race_count} log_loss={result.metrics['log_loss']} "
+        f"wrote={result.run_dir / 'metrics.json'}"
     )
 
 
