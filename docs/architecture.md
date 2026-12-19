@@ -1,0 +1,35 @@
+# Architecture
+
+This note describes the code on current `master`. Later CLI, artifact, Phase 6–9, and backtest work lives on separate pull requests and is not assumed merged here.
+
+`boatrace_predictor` reads collector tables, builds a point-in-time dataset, generates table-only features, trains three conditional LightGBM models, emits 120 trifecta probabilities, and scores those probabilities. It does not write collector tables.
+
+## Current pieces
+
+| Area | Role |
+|---|---|
+| `repositories/` | Read-only queries for races and dataset snapshots |
+| `datasets/` | Deadline resolution, as-of joins, labels, splits, validation |
+| `features/` | Shared train/inference feature builder with no DB access |
+| `models/finish_order/` | Conditional first/second/third models and trifecta combination |
+| `training/` | Sample construction, train, save, load |
+| `inference/` | Load saved models and emit 120 probabilities |
+| `evaluation/` | LogLoss, Brier, hit rates, same-race experiment comparison |
+| `pipelines/build_dataset.py` | Dataset CLI pipeline |
+| `cli.py` | `db-check`, `fetch-day`, `dataset` |
+
+Design commands `train`, `evaluate`, `predict`, `backtest`, and `run` remain unimplemented on this tree. The design artifact layout under `artifacts/experiments/<experiment>/<run_id>/` is also not on this tree.
+
+## Data path
+
+1. Resolve the prediction time from the deadline known at that time, five minutes before close by default.
+2. Keep the latest collector row with `available_at_utc <= prediction_at_utc`. Ties use the larger `fetch_id`.
+3. Join one row per race entry.
+4. Build features from those rows.
+5. Attach finish labels only for training and labeled evaluation.
+
+Strict mode is the default. Exploratory mode is an explicit opt-in and labels bulk rows `exploratory_bulk`.
+
+## What fixtures can prove
+
+SQLite fixtures can prove uniqueness, exclusion counts, as-of exclusion, 120 valid probabilities, and model reload. They cannot prove real accuracy, missing rates, or payouts.
