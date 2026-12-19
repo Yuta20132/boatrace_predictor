@@ -1,0 +1,197 @@
+# boatrace_predictor
+
+ボートレース予想エージェントの学習・評価・推論基盤です。
+
+最初の目標は、大村（場コード24）の通常の6艇レースについて、締切5分前に利用できるデータから3連単120通りの確率を出し、別の期間で精度を測ることです。過去のv8で採用した3段階のLightGBMを出発点とし、実験番号は新しく `v001` から始めます。
+
+詳細仕様は [設計書](documet/boatrace_predictor_design.md) を参照してください。設計書の状態は初期設計案であり、ファイル構成・設定・CLIの一部は実装予定の仕様です。
+
+## 位置づけ
+
+このリポジトリが担当するのは、データセット作成、特徴量生成、学習、精度評価、推論、バックテストです。主な技術は Python、Polars、LightGBM です。
+
+| リポジトリ | 責務 | 主な技術 |
+|---|---|---|
+| boatrace_crawler | 公式データの収集、取得履歴、収集用テーブルの管理 | Python、MySQL |
+| boatrace_predictor | データセット作成、特徴量生成、学習、精度評価、推論、バックテスト | Python、Polars、LightGBM |
+| boatrace_agent | 予測結果とレース情報を基に判断材料を説明 | Python、LLM |
+| boatrace_api | レース情報と予測結果を画面へ提供 | RailsまたはFastAPI |
+| boatrace_frontend | レース比較、確率・予測根拠の表示 | React、TypeScript、Mantine |
+
+最初に稼働させるのは収集と予測の2プロジェクトです。予想の説明や画面表示は、予測結果の形式が固まってから追加します。
+
+初期版は共有MySQLの収集用テーブルを読み取り、予測をParquetに保存します。API連携時に予測専用テーブルを追加し、書き込み権限はその範囲に限定します。
+
+## 現状
+
+設計書のロードマップでは、Phase 1 の完了条件を「Docker・uv・DB接続」とし、収集用テーブルを更新せず大村の1日分を取得できることとしています。
+
+現在の実装で使えるのは、共有MySQLへの読み取り専用接続と、場・日付を指定した1日分のレース取得です。データセット作成、学習、評価、推論、バックテストのCLIは設計書上の仕様案です。
+
+## リポジトリ構成
+
+現在のリポジトリは次の構成です。
+
+```text
+boatrace_predictor/
+├── Dockerfile
+├── docker-compose.yaml
+├── pyproject.toml
+├── uv.lock
+├── .python-version
+├── .env.example
+├── .gitignore
+├── .dockerignore
+├── configs/
+│   ├── base.yaml
+│   ├── models/lightgbm.yaml
+│   └── experiments/v001_baseline.yaml
+├── src/boatrace_predictor/
+│   ├── __init__.py
+│   ├── cli.py
+│   ├── config.py
+│   ├── database.py
+│   └── repositories/
+│       └── race.py
+├── tests/
+├── documet/
+│   └── boatrace_predictor_design.md
+└── README.md
+```
+
+| パス | 内容 |
+|---|---|
+| `configs/` | 共通設定、LightGBM設定、実験 `v001_baseline` の条件 |
+| `src/boatrace_predictor/` | 設定読み込み、読み取り専用DB接続、レース取得、CLI |
+| `tests/` | Phase 1 の設定・リポジトリ・取得処理のテスト |
+| `documet/boatrace_predictor_design.md` | 初期設計書 |
+| `data/` / `artifacts/` | 中間データとモデル・評価結果。Git管理対象外 |
+
+設計書では、今後 `datasets/`、`features/`、`models/`、`training/`、`inference/`、`evaluation/`、`pipelines/`、`docs/` などを追加する構成を示しています。各ディレクトリの担当は設計書の「初期ファイル構成」を参照してください。
+
+## 開発環境
+
+| 用途 | 初期構成 |
+|---|---|
+| 開発環境 | Python 3.13、uv、Docker Compose |
+| データ | MySQL、SQLAlchemy、PyMySQL、Polars、NumPy、Parquet |
+| 学習・評価 | LightGBM、scikit-learn |
+| 設定・CLI・テスト | Pydantic Settings、PyYAML、Typer、pytest、Ruff、mypy |
+
+タイムゾーンは日本時間（`Asia/Tokyo`）で扱います。
+
+## セットアップ
+
+共有MySQLが参加している Docker ネットワークが必要です。`.env.example` の `DOCKER_NETWORK` はMacでの接続例で、ミニPCでは `shared-mysql` が参加するネットワーク名を指定します。
+
+```bash
+cp .env.example .env
+```
+
+`.env` の主な項目は次のとおりです。
+
+```dotenv
+DB_HOST=shared-mysql
+DB_PORT=3306
+DB_NAME=boatrace
+DB_USER=boatrace_predictor
+DB_PASSWORD=
+DOCKER_NETWORK=yutaxxx_default
+DATA_DIR=/app/data
+ARTIFACT_DIR=/app/artifacts
+LOG_LEVEL=INFO
+```
+
+実際の認証情報はローカルの `.env` に設定します。`.env`、データ、モデルは Git と Docker のビルド対象から除外します。
+
+イメージをビルドします。
+
+```bash
+docker compose build predictor
+```
+
+Compose は CLI をエントリーポイントにし、サブコマンドを直接渡せる想定です。
+
+## 実行
+
+### 現在使えるコマンド
+
+接続確認と、大村の1日分取得です。日付を省略すると、その場で取得できる最新の開催日を使います。
+
+```bash
+docker compose run --rm predictor db-check
+docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
+```
+
+テストは CLI のエントリーポイントを上書きして実行します。
+
+```bash
+docker compose run --rm --entrypoint python predictor -m pytest
+```
+
+### 設計書の実行例（実装予定）
+
+設計書が示す学習・評価・推論の流れです。現時点では未実装です。
+
+```bash
+CONFIG=configs/experiments/v001_baseline.yaml
+
+# 個別に実行
+docker compose run --rm predictor dataset --config "$CONFIG"
+docker compose run --rm predictor train --config "$CONFIG"
+
+# 学習完了時に出力された実行IDを指定する
+RUN_ID=20261219_010000
+docker compose run --rm predictor evaluate --experiment v001_baseline --run-id "$RUN_ID"
+docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID"
+
+# 個別実行の代わりに、データ作成・学習・評価をまとめて実行
+docker compose run --rm predictor run --config "$CONFIG"
+
+# 大村12Rの予測例
+docker compose run --rm predictor predict --experiment v001_baseline --run-id "$RUN_ID" \
+  --stadium 24 --date 2026-12-19 --race 12
+```
+
+## 実験設定
+
+実験ごとにYAMLを作り、同じ学習コードで条件を切り替える方針です。初期モデルは `configs/experiments/v001_baseline.yaml` です。
+
+- 対象場: 大村（場コード24）
+- 予測時点: 締切の5分前
+- 学習期間: 2022-01-01 から 2024-12-31
+- 検証期間: 2025-01-01 から 2025-12-31
+- テスト期間: 2026-01-01 から 2026-11-30
+- 特徴量: 出走表、選手、機材、展示、気象、相対値
+- モデル: LightGBM、条件付き3連単（`conditional_trifecta`）
+
+日付は両端を含みます。実際に使える期間は、取得履歴と欠損率を確認して決めます。後続の実験計画（選手の直近成績、進入コース、独自展示、本番ST予測など）は設計書の「実験設定とバージョン管理」を参照してください。
+
+## 予測の考え方
+
+締切5分前を基準時刻とし、その時点で利用可能な出走表・展示・気象だけを使います。対象レースの本番ST・進入・着順・払戻・結果時の気象は特徴量に含めません。オッズは基本モデルの入力から外します。
+
+3連単は条件付き確率で求めます。
+
+```text
+P(i → j → k) = P(1着=i) × P(2着=j | 1着=i) × P(3着=k | 1着=i, 2着=j)
+```
+
+6艇なら 6×5×4 の120通りです。評価では同じレースの6艇を同じ期間に割り当て、検証期間で特徴量・パラメータ・補正方法を決めたあと、固定したテスト期間で評価します。主な指標は LogLoss、Brier Score、Calibration、1着的中率、3連単 Top1・5・10 的中率です。
+
+## 開発ロードマップ
+
+| Phase | 作業 | 完了条件 |
+|---|---|---|
+| 1 | Docker・uv・DB接続 | 収集用テーブルを更新せず、大村の1日分を取得できる |
+| 2 | データセット生成 | レース・枠の重複がなく、学習対象外の理由を集計できる |
+| 3 | 特徴量生成 | 同じ基準時刻なら学習と推論の特徴量が一致する |
+| 4 | ベースライン | 通常の6艇レースで120組の確率を算出できる |
+| 5 | 評価基盤 | 同じ対象レースで実験間の精度差を比較できる |
+| 6 | 過去成績・独自展示 | 特徴量群を個別に切り替え、改善幅と欠損率を測れる |
+| 7 | モーター・ST予測 | 過去期間で学習した補助モデルの出力を利用できる |
+| 8 | バックテスト | 観測時点のオッズと確定払戻で検証できる |
+| 9 | 自動推論 | ミニPCで締切前に予測し、失敗や遅延を検出できる |
+| 10 | エージェント連携 | 予測確率と説明に使用するデータの出所を追跡できる |
+
+ミニPCでの収集・推論の運用、実験成果物のディレクトリ構成、初期版の受け入れテストは設計書を参照してください。
