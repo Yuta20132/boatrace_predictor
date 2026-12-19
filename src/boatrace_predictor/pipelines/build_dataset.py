@@ -74,7 +74,7 @@ def run_build_dataset(
     )
     validate_dataset(entries, races)
     feature_flags = {name: bool(value) for name, value in config["features"].items()}
-    features = build_features(entries, feature_flags).frame
+    features = build_features(entries, feature_flags, tables=tables).frame
 
     written_dir = None
     if output_dir is not None:

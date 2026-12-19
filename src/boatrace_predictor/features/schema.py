@@ -32,6 +32,24 @@ WEATHER_COLUMNS = [
     "wave_height_cm",
     "water_temperature_c",
 ]
+RACER_HISTORY_COLUMNS = [
+    "racer_win_rate_5",
+    "racer_win_rate_20",
+    "racer_win_rate_50",
+    "racer_top2_rate_20",
+]
+COURSE_COLUMNS = ["course_win_rate", "course_top2_rate"]
+ORIGINAL_EXHIBITION_COLUMNS = [
+    "orig_lap_rank",
+    "orig_half_lap_rank",
+    "orig_turn_rank",
+    "orig_straight_rank",
+]
+START_TIMING_COLUMNS = ["past_st_mean", "past_st_std", "past_exhibition_st_diff"]
+TIDE_COLUMNS = ["tide_cm", "tide_delta_cm"]
+MEETING_COLUMNS = ["meeting_points", "meeting_rank"]
+INTERACTION_COLUMNS = ["inner_exhibition_st_diff", "outer_win_rate_diff"]
+COMMENT_COLUMNS = ["comment_score"]
 
 RELATIVE_SOURCE_HIGHER_BETTER = [
     "national_win_rate",
@@ -62,6 +80,11 @@ INTEGER_FEATURES = {
     "wind_speed_mps",
     "wind_direction_number",
     "wave_height_cm",
+    "orig_lap_rank",
+    "orig_half_lap_rank",
+    "orig_turn_rank",
+    "orig_straight_rank",
+    "meeting_rank",
 }
 
 
@@ -94,6 +117,22 @@ def selected_feature_columns(flags: dict[str, bool]) -> list[str]:
         columns.extend(WEATHER_COLUMNS)
     if flags.get("relative", False):
         columns.extend(relative_column_names())
+    if flags.get("racer_history", False):
+        columns.extend(RACER_HISTORY_COLUMNS)
+    if flags.get("course", False):
+        columns.extend(COURSE_COLUMNS)
+    if flags.get("original_exhibition", False):
+        columns.extend(ORIGINAL_EXHIBITION_COLUMNS)
+    if flags.get("start_timing", False):
+        columns.extend(START_TIMING_COLUMNS)
+    if flags.get("tide", False):
+        columns.extend(TIDE_COLUMNS)
+    if flags.get("meeting", False):
+        columns.extend(MEETING_COLUMNS)
+    if flags.get("interaction", False):
+        columns.extend(INTERACTION_COLUMNS)
+    if flags.get("comment", False):
+        columns.extend(COMMENT_COLUMNS)
     # Preserve order while dropping duplicates.
     seen: set[str] = set()
     ordered: list[str] = []

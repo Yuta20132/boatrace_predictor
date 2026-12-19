@@ -39,14 +39,15 @@ def test_unknown_enabled_flag_fails() -> None:
         resolve_feature_flags(flags)
 
 
-def test_unimplemented_enabled_flag_fails() -> None:
+def test_implemented_history_flag_adds_columns_without_tables() -> None:
     flags = dict(V001_FLAGS)
     flags["racer_history"] = True
-    with pytest.raises(FeatureFlagError, match="racer_history"):
-        build_features(
-            build_race_dataset(sample_tables(), stadium_numbers=[24]).entries,
-            flags,
-        )
+    result = build_features(
+        build_race_dataset(sample_tables(), stadium_numbers=[24]).entries,
+        flags,
+    )
+    assert "racer_win_rate_5" in result.feature_columns
+    assert result.frame["racer_win_rate_5"].null_count() == result.frame.height
 
 
 def test_disabled_planned_flags_do_not_add_columns() -> None:

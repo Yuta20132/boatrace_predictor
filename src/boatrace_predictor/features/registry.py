@@ -11,11 +11,6 @@ IMPLEMENTED_FLAGS = frozenset(
         "exhibition",
         "weather",
         "relative",
-    }
-)
-
-PLANNED_FLAGS = frozenset(
-    {
         "racer_history",
         "course",
         "original_exhibition",
@@ -26,6 +21,8 @@ PLANNED_FLAGS = frozenset(
         "comment",
     }
 )
+
+PLANNED_FLAGS = frozenset()
 
 KNOWN_FLAGS = IMPLEMENTED_FLAGS | PLANNED_FLAGS
 
