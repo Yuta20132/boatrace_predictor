@@ -1,0 +1,302 @@
+"""In-memory collector tables for dataset tests. Not real race data."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+import polars as pl
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+
+def _dt(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+def sample_tables() -> dict[str, pl.DataFrame]:
+    """Four Omura races covering a valid result, a late preview, a short field, and a tie."""
+    races = pl.DataFrame(
+        {
+            "id": [101, 102, 103, 104, 201],
+            "race_date": [
+                date(2024, 6, 1),
+                date(2024, 6, 1),
+                date(2025, 3, 1),
+                date(2026, 2, 1),
+                date(2024, 6, 1),
+            ],
+            "stadium_number": [24, 24, 24, 24, 12],
+            "race_number": [1, 2, 1, 1, 1],
+        }
+    )
+    stadiums = pl.DataFrame({"stadium_number": [12, 24], "name": ["住之江", "大村"]})
+
+    entry_rows: list[dict[str, int]] = []
+    for race_id, count in ((101, 6), (102, 6), (103, 5), (104, 6), (201, 6)):
+        for entry in range(1, count + 1):
+            entry_rows.append({"race_id": race_id, "entry_number": entry})
+    race_entries = pl.DataFrame(entry_rows)
+
+    fetches = pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5, 6, 7],
+            "source_kind": ["open_api"] * 7,
+            "fetched_at_utc": [
+                _dt("2024-06-01T02:00:00"),
+                _dt("2024-06-01T03:20:00"),
+                _dt("2024-06-01T03:40:00"),
+                _dt("2024-06-01T05:00:00"),
+                _dt("2024-06-01T02:10:00"),
+                _dt("2025-03-01T02:00:00"),
+                _dt("2026-02-01T02:00:00"),
+            ],
+            "available_at_utc": [
+                _dt("2024-06-01T02:00:00"),
+                _dt("2024-06-01T03:20:00"),
+                _dt("2024-06-01T03:40:00"),
+                _dt("2024-06-01T05:00:00"),
+                _dt("2024-06-01T02:10:00"),
+                _dt("2025-03-01T02:00:00"),
+                _dt("2026-02-01T02:00:00"),
+            ],
+        }
+    )
+
+    # Race 101 deadline 03:30 UTC → prediction 03:25. Fetch 3 at 03:40 is after prediction.
+    race_programs = pl.DataFrame(
+        {
+            "race_id": [101, 102, 103, 104, 201],
+            "fetch_id": [1, 5, 6, 7, 1],
+            "closed_at_utc": [
+                _dt("2024-06-01T03:30:00"),
+                _dt("2024-06-01T04:00:00"),
+                _dt("2025-03-01T03:30:00"),
+                _dt("2026-02-01T03:30:00"),
+                _dt("2024-06-01T03:30:00"),
+            ],
+            "grade_number": [1, 1, 1, 1, 1],
+            "distance_m": [1800, 1800, 1800, 1800, 1800],
+            "day_number": [1, 1, 1, 1, 1],
+            "is_night": [False, False, False, False, False],
+        }
+    )
+
+    program_rows = []
+    preview_rows = []
+    result_rows = []
+    for race_id, fetch_id, count in (
+        (101, 1, 6),
+        (102, 5, 6),
+        (103, 6, 5),
+        (104, 7, 6),
+        (201, 1, 6),
+    ):
+        for entry in range(1, count + 1):
+            program_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": fetch_id,
+                    "racer_number": 4000 + entry,
+                    "rank_number": entry,
+                    "branch_number": 1,
+                    "birthplace_number": 1,
+                    "age": 30 + entry,
+                    "weight_kg": 52.0,
+                    "flying_count": 0,
+                    "late_count": 0,
+                    "average_st": 0.16,
+                    "national_win_rate": 7.0 - entry * 0.1,
+                    "local_win_rate": 6.5 - entry * 0.1,
+                    "national_top_2_percent": 40.0,
+                    "national_top_3_percent": 55.0,
+                    "local_top_2_percent": 38.0,
+                    "local_top_3_percent": 50.0,
+                    "motor_number": 10 + entry,
+                    "boat_number": 20 + entry,
+                    "motor_top_2_percent": 35.0,
+                    "motor_top_3_percent": 50.0,
+                    "boat_top_2_percent": 34.0,
+                    "boat_top_3_percent": 48.0,
+                    "motor_id": None,
+                    "boat_id": None,
+                }
+            )
+            if race_id != 103:
+                preview_rows.append(
+                    {
+                        "race_id": race_id,
+                        "entry_number": entry,
+                        "fetch_id": 2 if race_id == 101 else fetch_id,
+                        "exhibition_course": entry,
+                        "exhibition_st": 0.15,
+                        "exhibition_time_sec": 6.70 + entry * 0.01,
+                        "weight_kg": 52.0,
+                        "weight_adjustment_kg": 0.0,
+                        "tilt_deg": -0.5,
+                    }
+                )
+
+    # Late preview for race 101 published after prediction time; must be ignored.
+    for entry in range(1, 7):
+        preview_rows.append(
+            {
+                "race_id": 101,
+                "entry_number": entry,
+                "fetch_id": 3,
+                "exhibition_course": 7 - entry,
+                "exhibition_st": 0.01,
+                "exhibition_time_sec": 6.50,
+                "weight_kg": 51.0,
+                "weight_adjustment_kg": 0.0,
+                "tilt_deg": 0.0,
+            }
+        )
+
+    finishes = {
+        101: [1, 2, 3, 4, 5, 6],
+        102: [2, 1, 3, 4, 5, 6],
+        104: [1, 1, 3, 4, 5, 6],
+        201: [1, 2, 3, 4, 5, 6],
+    }
+    race_results_rows = []
+    for race_id, fetch_id in ((101, 4), (102, 4), (104, 7), (201, 4)):
+        race_results_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": fetch_id,
+                "result_status": "confirmed",
+                "remarks": None,
+            }
+        )
+        for entry, place in enumerate(finishes[race_id], start=1):
+            result_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": fetch_id,
+                    "place_code": place,
+                    "place_label": str(place),
+                }
+            )
+
+    weather = pl.DataFrame(
+        {
+            "race_id": [101, 101, 102, 103, 104, 201],
+            "fetch_id": [2, 4, 5, 6, 7, 2],
+            "phase": ["preview", "result", "preview", "preview", "preview", "preview"],
+            "weather_number": [1, 1, 2, 1, 1, 1],
+            "wind_speed_mps": [3, 9, 2, 1, 1, 1],
+            "wind_direction_number": [4, 8, 5, 1, 1, 1],
+            "wave_height_cm": [2, 8, 1, 1, 1, 1],
+            "air_temperature_c": [20.0, 21.0, 19.0, 18.0, 18.0, 18.0],
+            "water_temperature_c": [18.0, 19.0, 17.0, 16.0, 16.0, 16.0],
+        }
+    )
+    conditions = pl.DataFrame(
+        {
+            "race_id": [101, 102, 103, 104, 201],
+            "fetch_id": [1, 5, 6, 7, 1],
+            "is_cancelled": [False, False, False, False, False],
+            "withdrawn_entries": [None, None, None, None, None],
+            "race_status": ["held", "held", "held", "held", "held"],
+        }
+    )
+
+    return {
+        "stadiums": stadiums,
+        "races": races,
+        "race_entries": race_entries,
+        "source_fetches": fetches,
+        "race_programs": race_programs,
+        "entry_programs": pl.DataFrame(program_rows),
+        "entry_previews": pl.DataFrame(preview_rows),
+        "race_weather": weather,
+        "race_conditions": conditions,
+        "race_results": pl.DataFrame(race_results_rows),
+        "entry_results": pl.DataFrame(result_rows),
+    }
+
+
+def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> None:
+    """Create a SQLite subset of collector tables and insert fixture rows."""
+    ddl = [
+        "CREATE TABLE stadiums (stadium_number INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+        """CREATE TABLE races (
+            id INTEGER PRIMARY KEY, race_date DATE NOT NULL,
+            stadium_number INTEGER NOT NULL, race_number INTEGER NOT NULL
+        )""",
+        """CREATE TABLE race_entries (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL,
+            PRIMARY KEY (race_id, entry_number)
+        )""",
+        """CREATE TABLE source_fetches (
+            id INTEGER PRIMARY KEY, source_kind TEXT NOT NULL,
+            fetched_at_utc TEXT, available_at_utc TEXT
+        )""",
+        """CREATE TABLE race_programs (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            closed_at_utc TEXT, grade_number INTEGER, distance_m INTEGER,
+            day_number INTEGER, is_night INTEGER,
+            PRIMARY KEY (race_id, fetch_id)
+        )""",
+        """CREATE TABLE entry_programs (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            racer_number INTEGER, rank_number INTEGER, branch_number INTEGER,
+            birthplace_number INTEGER, age INTEGER, weight_kg REAL, flying_count INTEGER,
+            late_count INTEGER, average_st REAL, national_win_rate REAL, local_win_rate REAL,
+            national_top_2_percent REAL, national_top_3_percent REAL, local_top_2_percent REAL,
+            local_top_3_percent REAL, motor_number INTEGER, boat_number INTEGER,
+            motor_top_2_percent REAL, motor_top_3_percent REAL, boat_top_2_percent REAL,
+            boat_top_3_percent REAL, motor_id INTEGER, boat_id INTEGER,
+            PRIMARY KEY (race_id, entry_number, fetch_id)
+        )""",
+        """CREATE TABLE entry_previews (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            exhibition_course INTEGER, exhibition_st REAL, exhibition_time_sec REAL,
+            weight_kg REAL, weight_adjustment_kg REAL, tilt_deg REAL,
+            PRIMARY KEY (race_id, entry_number, fetch_id)
+        )""",
+        """CREATE TABLE race_weather (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL, phase TEXT NOT NULL,
+            weather_number INTEGER, wind_speed_mps INTEGER, wind_direction_number INTEGER,
+            wave_height_cm INTEGER, air_temperature_c REAL, water_temperature_c REAL,
+            PRIMARY KEY (race_id, phase, fetch_id)
+        )""",
+        """CREATE TABLE race_conditions (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL, is_cancelled INTEGER,
+            withdrawn_entries TEXT, race_status TEXT,
+            PRIMARY KEY (race_id, fetch_id)
+        )""",
+        """CREATE TABLE race_results (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            result_status TEXT, remarks TEXT,
+            PRIMARY KEY (race_id, fetch_id)
+        )""",
+        """CREATE TABLE entry_results (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            place_code INTEGER, place_label TEXT,
+            PRIMARY KEY (race_id, entry_number, fetch_id)
+        )""",
+    ]
+    with engine.begin() as conn:
+        for statement in ddl:
+            conn.execute(text(statement))
+        for name, frame in tables.items():
+            if frame.height == 0:
+                continue
+            columns = frame.columns
+            placeholders = ", ".join(f":{c}" for c in columns)
+            sql = f"INSERT INTO {name} ({', '.join(columns)}) VALUES ({placeholders})"
+            for row in frame.iter_rows(named=True):
+                payload = {}
+                for key, value in row.items():
+                    if hasattr(value, "hour") and hasattr(value, "isoformat"):
+                        payload[key] = value.isoformat(sep=" ")
+                    elif hasattr(value, "isoformat"):
+                        payload[key] = value.isoformat()
+                    elif isinstance(value, bool):
+                        payload[key] = int(value)
+                    else:
+                        payload[key] = value
+                conn.execute(text(sql), payload)

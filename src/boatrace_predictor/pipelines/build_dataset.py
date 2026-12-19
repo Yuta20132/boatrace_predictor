@@ -1,0 +1,94 @@
+"""Build a dataset from read-only collector tables."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import polars as pl
+from sqlalchemy.engine import Engine
+
+from boatrace_predictor.datasets.builder import build_race_dataset
+from boatrace_predictor.datasets.splitter import assign_splits, attach_split_to_entries
+from boatrace_predictor.datasets.validator import validate_dataset
+from boatrace_predictor.experiment_config import (
+    dataset_date_bounds,
+    load_experiment_config,
+    parse_period,
+)
+from boatrace_predictor.repositories.snapshot import SnapshotRepository
+
+
+@dataclass(frozen=True)
+class DatasetPipelineResult:
+    entries: pl.DataFrame
+    races: pl.DataFrame
+    exclusion_counts: dict[str, int]
+    output_dir: Path | None
+
+
+def run_build_dataset(
+    engine: Engine,
+    config_path: Path,
+    output_dir: Path | None = None,
+    include_labels: bool = True,
+) -> DatasetPipelineResult:
+    config = load_experiment_config(config_path)
+    dataset_cfg = config["dataset"]
+    start_date, end_date = dataset_date_bounds(config)
+    tables = SnapshotRepository(engine).fetch_dataset_tables(
+        stadium_numbers=list(dataset_cfg["stadium_numbers"]),
+        start_date=start_date,
+        end_date=end_date,
+    )
+    built = build_race_dataset(
+        tables,
+        stadium_numbers=list(dataset_cfg["stadium_numbers"]),
+        prediction_minutes_before_deadline=int(dataset_cfg["prediction_minutes_before_deadline"]),
+        include_labels=include_labels,
+    )
+    train = parse_period(dataset_cfg["train"])
+    validation = parse_period(dataset_cfg["validation"])
+    test = parse_period(dataset_cfg["test"])
+    races = assign_splits(
+        built.races,
+        train_start=train[0],
+        train_end=train[1],
+        validation_start=validation[0],
+        validation_end=validation[1],
+        test_start=test[0],
+        test_end=test[1],
+    )
+    entries = (
+        attach_split_to_entries(built.entries, races) if built.entries.height else built.entries
+    )
+    validate_dataset(entries, races)
+
+    written_dir = None
+    if output_dir is not None:
+        written_dir = output_dir
+        written_dir.mkdir(parents=True, exist_ok=True)
+        entries.write_parquet(written_dir / "entries.parquet")
+        races.write_parquet(written_dir / "races.parquet")
+        payload = {
+            "experiment": config["experiment"]["name"],
+            "built_at_utc": datetime.now(UTC).isoformat(),
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "race_count": races.height,
+            "entry_count": entries.height,
+            "exclusion_counts": built.exclusion_counts,
+        }
+        (written_dir / "exclusions.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    return DatasetPipelineResult(
+        entries=entries,
+        races=races,
+        exclusion_counts=built.exclusion_counts,
+        output_dir=written_dir,
+    )
