@@ -860,7 +860,26 @@ def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> N
         )""",
         """CREATE TABLE entry_results (
             race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
-            place_code INTEGER, place_label TEXT,
+            place_code INTEGER, place_label TEXT, actual_course INTEGER, actual_st REAL,
+            PRIMARY KEY (race_id, entry_number, fetch_id)
+        )""",
+        """CREATE TABLE original_exhibitions (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            lap_time_sec REAL, half_lap_time_sec REAL, turn_time_sec REAL, straight_time_sec REAL,
+            PRIMARY KEY (race_id, entry_number, fetch_id)
+        )""",
+        """CREATE TABLE tide_observations (
+            stadium_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            observed_at_utc TEXT, tide_cm REAL
+        )""",
+        """CREATE TABLE meeting_standings (
+            race_id INTEGER NOT NULL, racer_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            meeting_points REAL, meeting_rank INTEGER,
+            PRIMARY KEY (race_id, racer_number, fetch_id)
+        )""",
+        """CREATE TABLE racer_comment_analyses (
+            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            comment_score REAL,
             PRIMARY KEY (race_id, entry_number, fetch_id)
         )""",
     ]
