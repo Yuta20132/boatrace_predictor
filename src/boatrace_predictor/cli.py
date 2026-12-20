@@ -8,6 +8,7 @@ import typer
 from boatrace_predictor.config import Settings
 from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
 
 app = typer.Typer(help="Boatrace trifecta prediction CLI.")
@@ -132,6 +133,49 @@ def dataset(
     )
     if result.output_dir is not None:
         typer.echo(f"wrote={result.output_dir}")
+
+
+@app.command("train")
+def train(
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+        help="Experiment YAML path.",
+    ),
+    artifact_dir: Path | None = typer.Option(
+        None,
+        "--artifact-dir",
+        help="Root artifact directory. Defaults to ARTIFACT_DIR.",
+    ),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help="Point-in-time mode. Default is strict.",
+    ),
+    dataset_dir: Path | None = typer.Option(
+        None,
+        "--dataset-dir",
+        help="Optional processed dataset directory. Rebuilds from the database when omitted.",
+    ),
+) -> None:
+    """Train finish-order models on the train split and write a run ID."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_train(
+            engine,
+            config,
+            artifact_dir=artifact_dir,
+            as_of_mode=as_of_mode,
+            dataset_dir=dataset_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"train_rows={result.train_rows} validation_rows={result.validation_rows} "
+        f"wrote={result.run_dir}"
+    )
 
 
 if __name__ == "__main__":

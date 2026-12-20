@@ -624,6 +624,185 @@ def status_condition_tables() -> dict[str, pl.DataFrame]:
     return tables
 
 
+def trainable_split_tables(
+    train_races: int = 18,
+    validation_races: int = 8,
+    test_races: int = 4,
+) -> dict[str, pl.DataFrame]:
+    """Labeled six-boat races across the v001 train, validation, and test years."""
+    specs: list[tuple[int, date, int, int]] = []
+    race_id = 400
+    for index in range(train_races):
+        specs.append((race_id, date(2024, 6, 1), (index % 12) + 1, 30))
+        race_id += 1
+    for index in range(validation_races):
+        specs.append((race_id, date(2025, 3, 1), (index % 12) + 1, 31))
+        race_id += 1
+    for index in range(test_races):
+        specs.append((race_id, date(2026, 2, 1), (index % 12) + 1, 32))
+        race_id += 1
+
+    races = pl.DataFrame(
+        {
+            "id": [item[0] for item in specs],
+            "race_date": [item[1] for item in specs],
+            "stadium_number": [24] * len(specs),
+            "race_number": [item[2] for item in specs],
+        }
+    )
+    stadiums = pl.DataFrame({"stadium_number": [24], "name": ["大村"]})
+    fetches = pl.DataFrame(
+        {
+            "id": [30, 31, 32, 40],
+            "source_kind": ["open_api"] * 4,
+            "fetched_at_utc": [
+                _dt("2024-06-01T02:00:00"),
+                _dt("2025-03-01T02:00:00"),
+                _dt("2026-02-01T02:00:00"),
+                _dt("2026-02-01T06:00:00"),
+            ],
+            "available_at_utc": [
+                _dt("2024-06-01T02:00:00"),
+                _dt("2025-03-01T02:00:00"),
+                _dt("2026-02-01T02:00:00"),
+                _dt("2026-02-01T06:00:00"),
+            ],
+        }
+    )
+    closed = {
+        date(2024, 6, 1): _dt("2024-06-01T03:30:00"),
+        date(2025, 3, 1): _dt("2025-03-01T03:30:00"),
+        date(2026, 2, 1): _dt("2026-02-01T03:30:00"),
+    }
+    result_fetch = {
+        date(2024, 6, 1): 30,
+        date(2025, 3, 1): 31,
+        date(2026, 2, 1): 40,
+    }
+    entry_rows = []
+    program_rows = []
+    preview_rows = []
+    result_rows = []
+    race_program_rows = []
+    weather_rows = []
+    condition_rows = []
+    race_result_rows = []
+    for race_id, race_date, _race_number, fetch_id in specs:
+        race_program_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": fetch_id,
+                "closed_at_utc": closed[race_date],
+                "grade_number": 1,
+                "distance_m": 1800,
+                "day_number": 1,
+                "is_night": False,
+            }
+        )
+        weather_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": fetch_id,
+                "phase": "preview",
+                "weather_number": 1,
+                "wind_speed_mps": 3,
+                "wind_direction_number": 2,
+                "wave_height_cm": 2,
+                "air_temperature_c": 18.0,
+                "water_temperature_c": 16.0,
+            }
+        )
+        condition_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": fetch_id,
+                "is_cancelled": False,
+                "withdrawn_entries": None,
+                "race_status": "held",
+            }
+        )
+        finish_fetch = result_fetch[race_date]
+        race_result_rows.append(
+            {
+                "race_id": race_id,
+                "fetch_id": finish_fetch,
+                "result_status": "confirmed",
+                "remarks": None,
+            }
+        )
+        winner = (race_id % 6) + 1
+        order = [winner] + [boat for boat in range(1, 7) if boat != winner]
+        place = {boat: idx + 1 for idx, boat in enumerate(order)}
+        for entry in range(1, 7):
+            entry_rows.append({"race_id": race_id, "entry_number": entry})
+            program_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": fetch_id,
+                    "racer_number": 4000 + entry,
+                    "rank_number": entry,
+                    "branch_number": 1,
+                    "birthplace_number": 1,
+                    "age": 30 + entry,
+                    "weight_kg": 52.0,
+                    "flying_count": 0,
+                    "late_count": 0,
+                    "average_st": 0.16,
+                    "national_win_rate": 7.0 - entry * 0.1 + (0.8 if entry == winner else 0.0),
+                    "local_win_rate": 6.5 - entry * 0.1,
+                    "national_top_2_percent": 40.0,
+                    "national_top_3_percent": 55.0,
+                    "local_top_2_percent": 38.0,
+                    "local_top_3_percent": 50.0,
+                    "motor_number": 10 + entry,
+                    "boat_number": 20 + entry,
+                    "motor_top_2_percent": 35.0,
+                    "motor_top_3_percent": 50.0,
+                    "boat_top_2_percent": 34.0,
+                    "boat_top_3_percent": 48.0,
+                    "motor_id": None,
+                    "boat_id": None,
+                }
+            )
+            preview_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": fetch_id,
+                    "exhibition_course": entry,
+                    "exhibition_st": 0.15,
+                    "exhibition_time_sec": 6.70 + entry * 0.01,
+                    "weight_kg": 52.0,
+                    "weight_adjustment_kg": 0.0,
+                    "tilt_deg": -0.5,
+                }
+            )
+            result_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": entry,
+                    "fetch_id": finish_fetch,
+                    "place_code": place[entry],
+                    "place_label": str(place[entry]),
+                }
+            )
+
+    return {
+        "stadiums": stadiums,
+        "races": races,
+        "race_entries": pl.DataFrame(entry_rows),
+        "source_fetches": fetches,
+        "race_programs": pl.DataFrame(race_program_rows),
+        "entry_programs": pl.DataFrame(program_rows),
+        "entry_previews": pl.DataFrame(preview_rows),
+        "race_weather": pl.DataFrame(weather_rows),
+        "race_conditions": pl.DataFrame(condition_rows),
+        "race_results": pl.DataFrame(race_result_rows),
+        "entry_results": pl.DataFrame(result_rows),
+    }
+
+
 def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> None:
     """Create a SQLite subset of collector tables and insert fixture rows."""
     ddl = [

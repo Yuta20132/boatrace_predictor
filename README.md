@@ -160,13 +160,14 @@ docker compose run --rm --entrypoint python predictor -m pytest
 
 ### 設計書の実行例（実装予定）
 
-設計書が示す学習・評価・推論の流れです。`dataset` 以外は現時点では未実装です。
+設計書が示す学習・評価・推論の流れです。`train` は合成データまたは組み立て済みデータセットで配線を確認できます。実データの精度は履歴行が揃うまで判断しません。`evaluate` / `predict` / `run` / `backtest` は後続です。
 
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
 
 # 個別に実行
 docker compose run --rm predictor train --config "$CONFIG"
+# 実行IDは artifacts/experiments/<experiment>/<run_id>/ に保存される
 
 # 学習完了時に出力された実行IDを指定する
 RUN_ID=20261219_010000

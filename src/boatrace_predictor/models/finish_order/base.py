@@ -43,6 +43,8 @@ def train_binary_classifier(
     feature_columns: list[str],
     params: dict[str, Any],
     seed: int,
+    eval_features: pl.DataFrame | None = None,
+    eval_labels: list[int] | None = None,
 ) -> BinaryBooster:
     model_params = {
         key: value
@@ -53,7 +55,25 @@ def train_binary_classifier(
     model_params["random_state"] = seed
     model_params["verbosity"] = -1
     model = LGBMClassifier(**model_params)
-    model.fit(frame_to_matrix(features, feature_columns), np.asarray(labels))
+    fit_kwargs: dict[str, Any] = {}
+    early_stopping_rounds = params.get("early_stopping_rounds")
+    if (
+        eval_features is not None
+        and eval_labels is not None
+        and eval_features.height > 0
+        and len(eval_labels) > 0
+        and early_stopping_rounds
+    ):
+        fit_kwargs["eval_X"] = frame_to_matrix(eval_features, feature_columns)
+        fit_kwargs["eval_y"] = np.asarray(eval_labels)
+        fit_kwargs["callbacks"] = [
+            lgb.early_stopping(int(early_stopping_rounds), verbose=False),
+            lgb.log_evaluation(period=0),
+        ]
+        metric = params.get("metric")
+        if metric:
+            fit_kwargs["eval_metric"] = metric
+    model.fit(frame_to_matrix(features, feature_columns), np.asarray(labels), **fit_kwargs)
     return BinaryBooster(model.booster_)
 
 
