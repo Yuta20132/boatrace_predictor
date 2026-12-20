@@ -148,6 +148,8 @@ docker compose run --rm predictor db-check
 docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --as-of-mode exploratory
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --start-date 2024-06-01 --end-date 2024-06-01
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --no-labels
 docker compose run --rm predictor predict-job --model-dir artifacts/models --stadium 24 --date 2026-12-19 --race 12
 ```
 
@@ -159,18 +161,19 @@ docker compose run --rm --entrypoint python predictor -m pytest
 
 ### 設計書の実行例（実装予定）
 
-設計書が示す学習・評価・推論の流れです。`dataset` 以外は現時点では未実装です。
+設計書が示す学習・評価・推論の流れです。合成データまたは組み立て済みデータセットで配線を確認できます。実データの精度とライブ推論は履歴行と締切前データが揃うまで判断しません。`backtest` は後続です。
 
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
 
 # 個別に実行
 docker compose run --rm predictor train --config "$CONFIG"
+# 実行IDは artifacts/experiments/<experiment>/<run_id>/ に保存される
 
 # 学習完了時に出力された実行IDを指定する
 RUN_ID=20261219_010000
 docker compose run --rm predictor evaluate --experiment v001_baseline --run-id "$RUN_ID"
-docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID"
+# docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID"
 
 # 個別実行の代わりに、データ作成・学習・評価をまとめて実行
 docker compose run --rm predictor run --config "$CONFIG"

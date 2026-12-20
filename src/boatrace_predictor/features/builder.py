@@ -8,9 +8,16 @@ import polars as pl
 
 from boatrace_predictor.features.basic import add_basic_features
 from boatrace_predictor.features.boat import add_boat_features
+from boatrace_predictor.features.comment import add_comment_features
+from boatrace_predictor.features.course import add_course_features
 from boatrace_predictor.features.exhibition import add_exhibition_features
+from boatrace_predictor.features.interaction import add_interaction_features
+from boatrace_predictor.features.meeting import add_meeting_features
 from boatrace_predictor.features.motor import add_motor_features
+from boatrace_predictor.features.original_exhibition import add_original_exhibition_features
 from boatrace_predictor.features.racer import add_racer_features
+from boatrace_predictor.features.racer_history import add_racer_history_features
+from boatrace_predictor.features.registry import resolve_feature_flags
 from boatrace_predictor.features.relative import add_relative_features
 from boatrace_predictor.features.schema import (
     ID_COLUMNS,
@@ -18,6 +25,8 @@ from boatrace_predictor.features.schema import (
     feature_dtype,
     selected_feature_columns,
 )
+from boatrace_predictor.features.start_timing import add_start_timing_features
+from boatrace_predictor.features.tide import add_tide_features
 from boatrace_predictor.features.weather import add_weather_features
 
 
@@ -36,8 +45,10 @@ def _drop_leaky(entries: pl.DataFrame) -> pl.DataFrame:
 def build_features(
     entries: pl.DataFrame,
     feature_flags: dict[str, bool],
+    tables: dict[str, pl.DataFrame] | None = None,
 ) -> FeatureBuildResult:
     """Return ID columns plus selected features in a fixed order."""
+    feature_flags = resolve_feature_flags(feature_flags)
     if entries.height == 0:
         columns = selected_feature_columns(feature_flags)
         schema = {"race_id": pl.Int64}
@@ -65,6 +76,22 @@ def build_features(
         work = add_weather_features(work)
     if feature_flags.get("relative", False):
         work = add_relative_features(work)
+    if feature_flags.get("racer_history", False):
+        work = add_racer_history_features(work, tables)
+    if feature_flags.get("course", False):
+        work = add_course_features(work, tables)
+    if feature_flags.get("original_exhibition", False):
+        work = add_original_exhibition_features(work, tables)
+    if feature_flags.get("start_timing", False):
+        work = add_start_timing_features(work, tables)
+    if feature_flags.get("tide", False):
+        work = add_tide_features(work, tables)
+    if feature_flags.get("meeting", False):
+        work = add_meeting_features(work, tables)
+    if feature_flags.get("interaction", False):
+        work = add_interaction_features(work)
+    if feature_flags.get("comment", False):
+        work = add_comment_features(work, tables)
 
     columns = selected_feature_columns(feature_flags)
     missing_ids = [c for c in ID_COLUMNS if c not in work.columns]

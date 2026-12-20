@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 import polars as pl
+from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.repositories.frames import fetch_frame
@@ -101,6 +102,36 @@ ENTRY_RESULTS_SCHEMA = {
     "fetch_id": pl.Int64,
     "place_code": pl.Int64,
     "place_label": pl.String,
+    "actual_course": pl.Int64,
+    "actual_st": pl.Float64,
+}
+ORIGINAL_EXHIBITIONS_SCHEMA = {
+    "race_id": pl.Int64,
+    "entry_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "lap_time_sec": pl.Float64,
+    "half_lap_time_sec": pl.Float64,
+    "turn_time_sec": pl.Float64,
+    "straight_time_sec": pl.Float64,
+}
+TIDE_SCHEMA = {
+    "stadium_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "observed_at_utc": pl.Datetime,
+    "tide_cm": pl.Float64,
+}
+MEETING_STANDINGS_SCHEMA = {
+    "race_id": pl.Int64,
+    "racer_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "meeting_points": pl.Float64,
+    "meeting_rank": pl.Int64,
+}
+COMMENT_ANALYSES_SCHEMA = {
+    "race_id": pl.Int64,
+    "entry_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "comment_score": pl.Float64,
 }
 
 
@@ -223,14 +254,73 @@ class SnapshotRepository:
             """,
             RACE_RESULTS_SCHEMA,
         )
+        inspector = inspect(self._engine)
+        entry_result_columns = (
+            {column["name"] for column in inspector.get_columns("entry_results")}
+            if inspector.has_table("entry_results")
+            else set()
+        )
+        actual_select = (
+            "actual_course, actual_st"
+            if {"actual_course", "actual_st"} <= entry_result_columns
+            else "NULL AS actual_course, NULL AS actual_st"
+        )
         entry_results = by_race(
-            """
-            SELECT race_id, entry_number, fetch_id, place_code, place_label
+            f"""
+            SELECT race_id, entry_number, fetch_id, place_code, place_label, {actual_select}
             FROM entry_results
             WHERE race_id IN :race_ids
             """,
             ENTRY_RESULTS_SCHEMA,
         )
+
+        def optional_by_race(table: str, sql: str, schema: dict[str, pl.DataType]) -> pl.DataFrame:
+            if not race_ids or not inspector.has_table(table):
+                return pl.DataFrame(schema=schema)
+            return by_race(sql, schema)
+
+        original_exhibitions = optional_by_race(
+            "original_exhibitions",
+            """
+            SELECT race_id, entry_number, fetch_id, lap_time_sec, half_lap_time_sec,
+                   turn_time_sec, straight_time_sec
+            FROM original_exhibitions
+            WHERE race_id IN :race_ids
+            """,
+            ORIGINAL_EXHIBITIONS_SCHEMA,
+        )
+        meeting_standings = optional_by_race(
+            "meeting_standings",
+            """
+            SELECT race_id, racer_number, fetch_id, meeting_points, meeting_rank
+            FROM meeting_standings
+            WHERE race_id IN :race_ids
+            """,
+            MEETING_STANDINGS_SCHEMA,
+        )
+        comment_analyses = optional_by_race(
+            "racer_comment_analyses",
+            """
+            SELECT race_id, entry_number, fetch_id, comment_score
+            FROM racer_comment_analyses
+            WHERE race_id IN :race_ids
+            """,
+            COMMENT_ANALYSES_SCHEMA,
+        )
+        if inspector.has_table("tide_observations"):
+            tides = fetch_frame(
+                self._engine,
+                """
+                SELECT stadium_number, fetch_id, observed_at_utc, tide_cm
+                FROM tide_observations
+                WHERE stadium_number IN :stadium_numbers
+                """,
+                TIDE_SCHEMA,
+                {"stadium_numbers": stadium_numbers or [0]},
+                expanding=("stadium_numbers",),
+            )
+        else:
+            tides = pl.DataFrame(schema=TIDE_SCHEMA)
 
         fetch_ids: set[int] = set()
         for frame in (
@@ -240,6 +330,10 @@ class SnapshotRepository:
             weather,
             conditions,
             race_results,
+            original_exhibitions,
+            meeting_standings,
+            comment_analyses,
+            tides,
         ):
             if frame.height and "fetch_id" in frame.columns:
                 fetch_ids.update(int(v) for v in frame["fetch_id"].to_list() if v is not None)
@@ -271,4 +365,8 @@ class SnapshotRepository:
             "race_conditions": conditions,
             "race_results": race_results,
             "entry_results": entry_results,
+            "original_exhibitions": original_exhibitions,
+            "meeting_standings": meeting_standings,
+            "racer_comment_analyses": comment_analyses,
+            "tide_observations": tides,
         }

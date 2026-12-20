@@ -8,7 +8,11 @@ import typer
 from boatrace_predictor.config import Settings
 from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.evaluate import run_evaluate
+from boatrace_predictor.pipelines.predict import run_predict
 from boatrace_predictor.pipelines.predict_job import run_predict_job
+from boatrace_predictor.pipelines.run import run_experiment
+from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
 
 app = typer.Typer(help="Boatrace trifecta prediction CLI.")
@@ -82,11 +86,28 @@ def dataset(
             "and labels them separately from reconstructed pre-deadline rows."
         ),
     ),
+    start_date: str | None = typer.Option(
+        None,
+        "--start-date",
+        help="Inclusive fetch start date (YYYY-MM-DD). Defaults to the YAML period min.",
+    ),
+    end_date: str | None = typer.Option(
+        None,
+        "--end-date",
+        help="Inclusive fetch end date (YYYY-MM-DD). Defaults to the YAML period max.",
+    ),
+    include_labels: bool = typer.Option(
+        True,
+        "--include-labels/--no-labels",
+        help="Attach finish labels. Inference assembly uses --no-labels.",
+    ),
 ) -> None:
     """Build a point-in-time dataset with read-only queries."""
     settings = Settings()
     engine = create_readonly_engine(settings)
     target = output_dir
+    parsed_start = date.fromisoformat(start_date) if start_date else None
+    parsed_end = date.fromisoformat(end_date) if end_date else None
     if target is None:
         from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 
@@ -97,7 +118,15 @@ def dataset(
         if mode != "strict":
             target = target / mode
     try:
-        result = run_build_dataset(engine, config, output_dir=target, as_of_mode=as_of_mode)
+        result = run_build_dataset(
+            engine,
+            config,
+            output_dir=target,
+            as_of_mode=as_of_mode,
+            include_labels=include_labels,
+            start_date=parsed_start,
+            end_date=parsed_end,
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(
@@ -108,6 +137,155 @@ def dataset(
     )
     if result.output_dir is not None:
         typer.echo(f"wrote={result.output_dir}")
+
+
+@app.command("train")
+def train(
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+        help="Experiment YAML path.",
+    ),
+    artifact_dir: Path | None = typer.Option(
+        None,
+        "--artifact-dir",
+        help="Root artifact directory. Defaults to ARTIFACT_DIR.",
+    ),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help="Point-in-time mode. Default is strict.",
+    ),
+    dataset_dir: Path | None = typer.Option(
+        None,
+        "--dataset-dir",
+        help="Optional processed dataset directory. Rebuilds from the database when omitted.",
+    ),
+) -> None:
+    """Train finish-order models on the train split and write a run ID."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_train(
+            engine,
+            config,
+            artifact_dir=artifact_dir,
+            as_of_mode=as_of_mode,
+            dataset_dir=dataset_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"train_rows={result.train_rows} validation_rows={result.validation_rows} "
+        f"wrote={result.run_dir}"
+    )
+
+
+@app.command("evaluate")
+def evaluate(
+    experiment: str = typer.Option("v001_baseline", "--experiment", help="Experiment name."),
+    run_id: str = typer.Option(..., "--run-id", help="Training run ID."),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    config: Path | None = typer.Option(None, "--config"),
+    split: str = typer.Option("test", "--split", help="Split to score: validation or test."),
+    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+    dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
+) -> None:
+    """Score a saved run on labeled races from one split."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_evaluate(
+            engine,
+            experiment,
+            run_id,
+            artifact_dir=artifact_dir,
+            config_path=config,
+            split=split,
+            as_of_mode=as_of_mode,
+            dataset_dir=dataset_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"races={result.race_count} log_loss={result.metrics['log_loss']} "
+        f"wrote={result.run_dir / 'metrics.json'}"
+    )
+
+
+@app.command("predict")
+def predict(
+    experiment: str = typer.Option("v001_baseline", "--experiment"),
+    run_id: str = typer.Option(..., "--run-id"),
+    stadium: int = typer.Option(24, "--stadium"),
+    race_date: str = typer.Option(..., "--date"),
+    race_number: int = typer.Option(..., "--race"),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    config: Path | None = typer.Option(None, "--config"),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help="Default is strict. exploratory must be requested explicitly.",
+    ),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+) -> None:
+    """Predict 120 trifecta probabilities for one race without finish labels."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_predict(
+            engine,
+            experiment,
+            run_id,
+            stadium=stadium,
+            race_date=date.fromisoformat(race_date),
+            race_number=race_number,
+            artifact_dir=artifact_dir,
+            config_path=config,
+            as_of_mode=as_of_mode,
+            output_dir=output_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    top = max(result.probabilities, key=lambda row: row.probability)
+    typer.echo(
+        f"race_id={result.race_id} run_id={result.run_id} as_of_mode={result.as_of_mode} "
+        f"evaluation_kind={result.evaluation_kind} combinations={len(result.probabilities)} "
+        f"top={top.first}-{top.second}-{top.third} p={top.probability:.6f}"
+    )
+    if result.output_path is not None:
+        typer.echo(f"wrote={result.output_path}")
+
+
+@app.command("run")
+def run(
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+    ),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    data_dir: Path | None = typer.Option(None, "--data-dir"),
+    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+) -> None:
+    """Build a dataset, train, and evaluate under one run ID."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_experiment(
+            engine,
+            config,
+            artifact_dir=artifact_dir,
+            data_dir=data_dir,
+            as_of_mode=as_of_mode,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"races={result.race_count} wrote={result.run_dir}"
+    )
 
 
 @app.command("predict-job")

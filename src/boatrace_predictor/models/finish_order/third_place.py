@@ -30,9 +30,19 @@ class ThirdPlaceModel:
         feature_columns: list[str],
         params: dict[str, Any],
         seed: int,
+        eval_features: pl.DataFrame | None = None,
+        eval_labels: list[int] | None = None,
     ) -> ThirdPlaceModel:
         columns = feature_columns + [FIRST_COLUMN, SECOND_COLUMN]
-        model = train_binary_classifier(features, labels, columns, params, seed)
+        model = train_binary_classifier(
+            features,
+            labels,
+            columns,
+            params,
+            seed,
+            eval_features=eval_features,
+            eval_labels=eval_labels,
+        )
         return cls(model, columns)
 
     def predict_remaining(

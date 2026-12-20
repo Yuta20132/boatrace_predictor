@@ -28,12 +28,20 @@ class TrainedFinishOrderModels:
     feature_columns: list[str]
 
 
+def _filter_split(frame: pl.DataFrame, split: str) -> pl.DataFrame:
+    if "split" not in frame.columns:
+        return frame
+    return frame.filter(pl.col("split") == split)
+
+
 def train_finish_order_models(
     entries: pl.DataFrame,
     features: pl.DataFrame,
     feature_columns: list[str],
     params: dict[str, Any],
     seed: int,
+    validation_entries: pl.DataFrame | None = None,
+    validation_features: pl.DataFrame | None = None,
 ) -> TrainedFinishOrderModels:
     labeled = labeled_trainable_entries(entries, features)
     if labeled.height == 0:
@@ -41,10 +49,61 @@ def train_finish_order_models(
     first_frame, first_labels = first_place_training_frame(labeled)
     second_frame, second_labels = second_place_training_frame(labeled)
     third_frame, third_labels = third_place_training_frame(labeled)
-    first = FirstPlaceModel.train(first_frame, first_labels, feature_columns, params, seed)
-    second = SecondPlaceModel.train(second_frame, second_labels, feature_columns, params, seed)
-    third = ThirdPlaceModel.train(third_frame, third_labels, feature_columns, params, seed)
+
+    eval_first = eval_second = eval_third = None
+    eval_first_labels = eval_second_labels = eval_third_labels = None
+    if validation_entries is not None and validation_features is not None:
+        try:
+            labeled_val = labeled_trainable_entries(validation_entries, validation_features)
+        except ValueError:
+            labeled_val = labeled.head(0)
+        if labeled_val.height:
+            eval_first, eval_first_raw = first_place_training_frame(labeled_val)
+            eval_first_labels = [1 if place == 1 else 0 for place in eval_first_raw]
+            eval_second, eval_second_labels = second_place_training_frame(labeled_val)
+            eval_third, eval_third_labels = third_place_training_frame(labeled_val)
+
+    first = FirstPlaceModel.train(
+        first_frame,
+        first_labels,
+        feature_columns,
+        params,
+        seed,
+        eval_features=eval_first,
+        eval_labels=eval_first_labels,
+    )
+    second = SecondPlaceModel.train(
+        second_frame,
+        second_labels,
+        feature_columns,
+        params,
+        seed,
+        eval_features=eval_second,
+        eval_labels=eval_second_labels,
+    )
+    third = ThirdPlaceModel.train(
+        third_frame,
+        third_labels,
+        feature_columns,
+        params,
+        seed,
+        eval_features=eval_third,
+        eval_labels=eval_third_labels,
+    )
     return TrainedFinishOrderModels(first, second, third, feature_columns)
+
+
+def select_split_frames(
+    entries: pl.DataFrame,
+    features: pl.DataFrame,
+    split: str,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    split_entries = _filter_split(entries, split)
+    if split_entries.height == 0:
+        return split_entries, features.head(0)
+    race_ids = split_entries["race_id"].unique().to_list()
+    split_features = features.filter(pl.col("race_id").is_in(race_ids))
+    return split_entries, split_features
 
 
 def save_finish_order_models(models: TrainedFinishOrderModels, model_dir: Path) -> None:
@@ -54,6 +113,24 @@ def save_finish_order_models(models: TrainedFinishOrderModels, model_dir: Path) 
     models.third.model.save(model_dir / "third_place.txt")
     (model_dir / "features.json").write_text(
         json.dumps({"feature_columns": models.feature_columns}, indent=2),
+        encoding="utf-8",
+    )
+
+
+def save_feature_schema(
+    path: Path,
+    feature_columns: list[str],
+    dtypes: dict[str, str],
+) -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "feature_columns": feature_columns,
+                "dtypes": dtypes,
+                "categories": {},
+            },
+            indent=2,
+        ),
         encoding="utf-8",
     )
 

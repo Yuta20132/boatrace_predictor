@@ -27,9 +27,19 @@ class FirstPlaceModel:
         feature_columns: list[str],
         params: dict[str, Any],
         seed: int,
+        eval_features: pl.DataFrame | None = None,
+        eval_labels: list[int] | None = None,
     ) -> FirstPlaceModel:
         labels = [1 if place == 1 else 0 for place in finish_place]
-        model = train_binary_classifier(features, labels, feature_columns, params, seed)
+        model = train_binary_classifier(
+            features,
+            labels,
+            feature_columns,
+            params,
+            seed,
+            eval_features=eval_features,
+            eval_labels=eval_labels,
+        )
         return cls(model, feature_columns)
 
     def predict_race(self, race_features: pl.DataFrame) -> dict[int, float]:
