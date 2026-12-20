@@ -9,6 +9,7 @@ from boatrace_predictor.config import Settings
 from boatrace_predictor.database import create_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
+from boatrace_predictor.pipelines.predict import run_predict
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
 
@@ -210,6 +211,50 @@ def evaluate(
         f"races={result.race_count} log_loss={result.metrics['log_loss']} "
         f"wrote={result.run_dir / 'metrics.json'}"
     )
+
+
+@app.command("predict")
+def predict(
+    experiment: str = typer.Option("v001_baseline", "--experiment"),
+    run_id: str = typer.Option(..., "--run-id"),
+    stadium: int = typer.Option(24, "--stadium"),
+    race_date: str = typer.Option(..., "--date"),
+    race_number: int = typer.Option(..., "--race"),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    config: Path | None = typer.Option(None, "--config"),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help="Default is strict. exploratory must be requested explicitly.",
+    ),
+    output_dir: Path | None = typer.Option(None, "--output-dir"),
+) -> None:
+    """Predict 120 trifecta probabilities for one race without finish labels."""
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_predict(
+            engine,
+            experiment,
+            run_id,
+            stadium=stadium,
+            race_date=date.fromisoformat(race_date),
+            race_number=race_number,
+            artifact_dir=artifact_dir,
+            config_path=config,
+            as_of_mode=as_of_mode,
+            output_dir=output_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    top = max(result.probabilities, key=lambda row: row.probability)
+    typer.echo(
+        f"race_id={result.race_id} run_id={result.run_id} as_of_mode={result.as_of_mode} "
+        f"evaluation_kind={result.evaluation_kind} combinations={len(result.probabilities)} "
+        f"top={top.first}-{top.second}-{top.third} p={top.probability:.6f}"
+    )
+    if result.output_path is not None:
+        typer.echo(f"wrote={result.output_path}")
 
 
 if __name__ == "__main__":
