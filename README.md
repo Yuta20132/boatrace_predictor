@@ -148,6 +148,8 @@ docker compose run --rm predictor db-check
 docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --as-of-mode exploratory
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --start-date 2024-06-01 --end-date 2024-06-01
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --no-labels
 ```
 
 テストは CLI のエントリーポイントを上書きして実行します。

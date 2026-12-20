@@ -11,6 +11,7 @@ from boatrace_predictor.features.boat import add_boat_features
 from boatrace_predictor.features.exhibition import add_exhibition_features
 from boatrace_predictor.features.motor import add_motor_features
 from boatrace_predictor.features.racer import add_racer_features
+from boatrace_predictor.features.registry import resolve_feature_flags
 from boatrace_predictor.features.relative import add_relative_features
 from boatrace_predictor.features.schema import (
     ID_COLUMNS,
@@ -38,6 +39,7 @@ def build_features(
     feature_flags: dict[str, bool],
 ) -> FeatureBuildResult:
     """Return ID columns plus selected features in a fixed order."""
+    feature_flags = resolve_feature_flags(feature_flags)
     if entries.height == 0:
         columns = selected_feature_columns(feature_flags)
         schema = {"race_id": pl.Int64}

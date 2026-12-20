@@ -504,6 +504,126 @@ def bulk_missing_result_tables(completed_races: int = 120) -> dict[str, pl.DataF
     }
 
 
+def empty_collector_tables() -> dict[str, pl.DataFrame]:
+    """Collector tables with schema and zero rows."""
+    return {name: frame.head(0) for name, frame in sample_tables().items()}
+
+
+def status_condition_tables() -> dict[str, pl.DataFrame]:
+    """Sample tables plus a cancelled race, a withdrawn race, and a changed deadline."""
+    tables = sample_tables()
+    extra_races = pl.DataFrame(
+        {
+            "id": [105, 106],
+            "race_date": [date(2024, 6, 1), date(2024, 6, 1)],
+            "stadium_number": [24, 24],
+            "race_number": [4, 5],
+        }
+    )
+    extra_entries = pl.DataFrame(
+        {
+            "race_id": [105] * 6 + [106] * 6,
+            "entry_number": list(range(1, 7)) + list(range(1, 7)),
+        }
+    )
+    extra_programs = pl.DataFrame(
+        {
+            "race_id": [105, 106, 102],
+            "fetch_id": [1, 1, 2],
+            "closed_at_utc": [
+                _dt("2024-06-01T03:30:00"),
+                _dt("2024-06-01T03:30:00"),
+                _dt("2024-06-01T04:20:00"),
+            ],
+            "grade_number": [1, 1, 1],
+            "distance_m": [1800, 1800, 1800],
+            "day_number": [1, 1, 1],
+            "is_night": [False, False, False],
+        }
+    )
+    extra_fetches = pl.DataFrame(
+        {
+            "id": [10],
+            "source_kind": ["open_api"],
+            "fetched_at_utc": [_dt("2024-06-01T03:40:00")],
+            "available_at_utc": [_dt("2024-06-01T03:40:00")],
+        }
+    )
+    program_rows = []
+    preview_rows = []
+    source_program = tables["entry_programs"].filter(pl.col("race_id") == 101)
+    for race_id in (105, 106):
+        for row in source_program.iter_rows(named=True):
+            copied = dict(row)
+            copied["race_id"] = race_id
+            copied["fetch_id"] = 1
+            program_rows.append(copied)
+            preview_rows.append(
+                {
+                    "race_id": race_id,
+                    "entry_number": row["entry_number"],
+                    "fetch_id": 2,
+                    "exhibition_course": row["entry_number"],
+                    "exhibition_st": 0.15,
+                    "exhibition_time_sec": 6.70 + row["entry_number"] * 0.01,
+                    "weight_kg": 52.0,
+                    "weight_adjustment_kg": 0.0,
+                    "tilt_deg": -0.5,
+                }
+            )
+    weather = tables["race_weather"].vstack(
+        pl.DataFrame(
+            {
+                "race_id": [105, 106],
+                "fetch_id": [2, 2],
+                "phase": ["preview", "preview"],
+                "weather_number": [1, 1],
+                "wind_speed_mps": [3, 3],
+                "wind_direction_number": [4, 4],
+                "wave_height_cm": [2, 2],
+                "air_temperature_c": [20.0, 20.0],
+                "water_temperature_c": [18.0, 18.0],
+            }
+        )
+    )
+    conditions = tables["race_conditions"].with_columns(
+        pl.col("withdrawn_entries").cast(pl.String)
+    ).vstack(
+        pl.DataFrame(
+            {
+                "race_id": [105, 106],
+                "fetch_id": [1, 1],
+                "is_cancelled": [True, False],
+                "withdrawn_entries": [None, "[6]"],
+                "race_status": ["cancelled", "held"],
+            }
+        )
+    )
+    # Race 102 deadline moves from 04:00 to 04:20 at 03:40 UTC, which is known
+    # before the updated prediction time of 04:15.
+    race_programs = tables["race_programs"].vstack(
+        extra_programs.with_columns(
+            pl.when(pl.col("race_id") == 102)
+            .then(10)
+            .otherwise(pl.col("fetch_id"))
+            .alias("fetch_id")
+        )
+    )
+    tables.update(
+        {
+            "races": tables["races"].vstack(extra_races),
+            "race_entries": tables["race_entries"].vstack(extra_entries),
+            "source_fetches": tables["source_fetches"].vstack(extra_fetches),
+            "race_programs": race_programs,
+            "entry_programs": tables["entry_programs"].vstack(pl.DataFrame(program_rows)),
+            "entry_previews": tables["entry_previews"].vstack(pl.DataFrame(preview_rows)),
+            "race_weather": weather,
+            "race_conditions": conditions,
+        }
+    )
+    return tables
+
+
 def trainable_split_tables(
     train_races: int = 18,
     validation_races: int = 8,
