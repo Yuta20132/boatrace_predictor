@@ -81,11 +81,28 @@ def dataset(
             "and labels them separately from reconstructed pre-deadline rows."
         ),
     ),
+    start_date: str | None = typer.Option(
+        None,
+        "--start-date",
+        help="Inclusive fetch start date (YYYY-MM-DD). Defaults to the YAML period min.",
+    ),
+    end_date: str | None = typer.Option(
+        None,
+        "--end-date",
+        help="Inclusive fetch end date (YYYY-MM-DD). Defaults to the YAML period max.",
+    ),
+    include_labels: bool = typer.Option(
+        True,
+        "--include-labels/--no-labels",
+        help="Attach finish labels. Inference assembly uses --no-labels.",
+    ),
 ) -> None:
     """Build a point-in-time dataset with read-only queries."""
     settings = Settings()
     engine = create_readonly_engine(settings)
     target = output_dir
+    parsed_start = date.fromisoformat(start_date) if start_date else None
+    parsed_end = date.fromisoformat(end_date) if end_date else None
     if target is None:
         from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 
@@ -96,7 +113,15 @@ def dataset(
         if mode != "strict":
             target = target / mode
     try:
-        result = run_build_dataset(engine, config, output_dir=target, as_of_mode=as_of_mode)
+        result = run_build_dataset(
+            engine,
+            config,
+            output_dir=target,
+            as_of_mode=as_of_mode,
+            include_labels=include_labels,
+            start_date=parsed_start,
+            end_date=parsed_end,
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(

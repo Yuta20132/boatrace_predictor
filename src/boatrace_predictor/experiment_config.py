@@ -30,9 +30,15 @@ def dataset_as_of_mode(config: dict[str, Any], override: str | None = None) -> s
     return normalize_as_of_mode(config.get("dataset", {}).get("as_of_mode"))
 
 
-def dataset_date_bounds(config: dict[str, Any]) -> tuple[date, date]:
+def dataset_date_bounds(
+    config: dict[str, Any],
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> tuple[date, date]:
     dataset = config["dataset"]
     periods = [parse_period(dataset[name]) for name in ("train", "validation", "test")]
-    start = min(p[0] for p in periods)
-    end = max(p[1] for p in periods)
+    start = start_date if start_date is not None else min(p[0] for p in periods)
+    end = end_date if end_date is not None else max(p[1] for p in periods)
+    if start > end:
+        raise ValueError(f"dataset start_date {start} is after end_date {end}")
     return start, end
