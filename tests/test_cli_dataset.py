@@ -1,5 +1,6 @@
 """CLI dataset command against SQLite fixtures. No live MySQL."""
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -15,13 +16,21 @@ from tests.fixtures.sample_tables import (
 
 runner = CliRunner()
 CONFIG = Path("configs/experiments/v001_baseline.yaml")
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _plain_cli_output(text: str) -> str:
+    """Drop Rich ANSI styling so help flags stay contiguous."""
+    return _ANSI_ESCAPE.sub("", text)
 
 
 def test_dataset_cli_help_lists_date_range() -> None:
     result = runner.invoke(app, ["dataset", "--help"])
     assert result.exit_code == 0
-    assert "--start-date" in result.stdout
-    assert "--no-labels" in result.stdout
+    help_text = _plain_cli_output(result.stdout)
+    assert "--start-date" in help_text
+    assert "--end-date" in help_text
+    assert "--no-labels" in help_text
 
 
 def test_dataset_cli_builds_fixture_window(tmp_path: Path, monkeypatch) -> None:
