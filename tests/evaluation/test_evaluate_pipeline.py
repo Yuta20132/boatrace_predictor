@@ -72,7 +72,7 @@ def test_evaluate_writes_metrics_and_predictions(tmp_path: Path) -> None:
 def test_evaluate_cli(tmp_path: Path, monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, trainable_split_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     config_path = _write_fast_configs(tmp_path)
     artifact_dir = tmp_path / "cli-artifacts"
     trained = run_train(engine, config_path, artifact_dir=artifact_dir, run_id="cli_eval")

@@ -61,7 +61,7 @@ def test_run_traces_config_model_races_and_metrics(tmp_path: Path) -> None:
 def test_run_cli(tmp_path: Path, monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, trainable_split_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     config_path = _write_fast_configs(tmp_path)
     result = runner.invoke(
         app,
