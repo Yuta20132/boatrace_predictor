@@ -15,6 +15,8 @@ Probability evaluation and payout backtests are separate.
 
 These metrics can be computed on synthetic probabilities. Real LogLoss for `v001_baseline` needs the YAML train, validation, and test periods.
 
+Before training, `preflight --config configs/experiments/v001_baseline.yaml` reports missing tables, window race counts, labeled trainable counts, and as-of conditions without fitting models. Default mode is `strict`. `--as-of-mode exploratory` is a separate command path and keeps bulk rows labeled `exploratory_bulk`.
+
 ## Odds and payouts
 
 Odds stay out of the base model inputs. A real backtest needs pre-deadline odds snapshots and confirmed payouts and refunds. Races without pre-deadline odds leave the return evaluation and are counted. Later prices must not fill missing odds. This tree has no odds reader and no backtest engine.

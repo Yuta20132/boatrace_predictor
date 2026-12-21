@@ -11,6 +11,7 @@ from boatrace_predictor.config import Settings
 from boatrace_predictor.experiment_config import load_experiment_config
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
+from boatrace_predictor.pipelines.preflight import run_preflight
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.training.artifacts import new_run_id, run_directory
 
@@ -40,6 +41,9 @@ def run_experiment(
     processed_root = Path(data_dir) if data_dir is not None else Path(settings.data_dir)
     run = run_id or new_run_id()
     dataset_dir = processed_root / "processed" / experiment_name / run
+    preflight = run_preflight(engine, config_path, as_of_mode=as_of_mode)
+    if not preflight.ready_to_train:
+        raise ValueError(preflight.failure_reason())
     built = run_build_dataset(
         engine,
         config_path,
