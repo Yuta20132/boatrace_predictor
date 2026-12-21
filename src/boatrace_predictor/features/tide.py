@@ -24,6 +24,10 @@ def add_tide_features(
     fetch_cols = ensure_datetime_column(fetch_cols, "available_at_utc")
     observed = tides.join(fetch_cols, on="fetch_id", how="left")
     observed = ensure_datetime_column(observed, "available_at_utc")
+    if "observed_at_utc" not in observed.columns and "target_at_utc" in observed.columns:
+        observed = observed.rename({"target_at_utc": "observed_at_utc"})
+    if "tide_cm" not in observed.columns and "height_cm" in observed.columns:
+        observed = observed.rename({"height_cm": "tide_cm"})
     if "observed_at_utc" in observed.columns:
         observed = ensure_datetime_column(observed, "observed_at_utc")
     tide_cm, tide_delta = [], []

@@ -18,7 +18,11 @@ def add_meeting_features(
         return work
     standings = tables.get("meeting_standings", pl.DataFrame())
     fetches = tables.get("source_fetches", pl.DataFrame())
-    if standings.height == 0 or "prediction_at_utc" not in work.columns:
+    if (
+        standings.height == 0
+        or "prediction_at_utc" not in work.columns
+        or "race_id" not in standings.columns
+    ):
         return work
     times = work.select("race_id", "prediction_at_utc").unique()
     keys = ["race_id", "racer_number"] if "racer_number" in standings.columns else ["race_id"]

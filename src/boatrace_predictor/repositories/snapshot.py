@@ -120,6 +120,12 @@ TIDE_SCHEMA = {
     "observed_at_utc": pl.Datetime,
     "tide_cm": pl.Float64,
 }
+TIDE_LIVE_SCHEMA = {
+    "stadium_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "target_at_utc": pl.Datetime,
+    "height_cm": pl.Float64,
+}
 MEETING_STANDINGS_SCHEMA = {
     "race_id": pl.Int64,
     "racer_number": pl.Int64,
@@ -127,12 +133,65 @@ MEETING_STANDINGS_SCHEMA = {
     "meeting_points": pl.Float64,
     "meeting_rank": pl.Int64,
 }
+MEETING_STANDINGS_LIVE_SCHEMA = {
+    "meeting_id": pl.Int64,
+    "racer_number": pl.Int64,
+    "fetch_id": pl.Int64,
+    "ranking": pl.Int64,
+    "points": pl.Float64,
+}
+MEETINGS_SCHEMA = {
+    "id": pl.Int64,
+    "stadium_number": pl.Int64,
+    "start_date": pl.Date,
+    "end_date": pl.Date,
+}
+RACE_MEETING_SCHEMA = {
+    "id": pl.Int64,
+    "meeting_id": pl.Int64,
+    "stadium_number": pl.Int64,
+    "race_date": pl.Date,
+}
 COMMENT_ANALYSES_SCHEMA = {
     "race_id": pl.Int64,
     "entry_number": pl.Int64,
     "fetch_id": pl.Int64,
     "comment_score": pl.Float64,
 }
+COMMENT_ANALYSES_LIVE_SCHEMA = {
+    "fetch_id": pl.Int64,
+    "item_index": pl.Int64,
+    "acceleration_score": pl.Int64,
+    "straight_score": pl.Int64,
+    "turn_score": pl.Int64,
+}
+RACER_COMMENTS_SCHEMA = {
+    "fetch_id": pl.Int64,
+    "item_index": pl.Int64,
+    "race_id": pl.Int64,
+    "racer_number": pl.Int64,
+}
+
+
+def _table_columns(inspector: object, table: str) -> set[str]:
+    if not inspector.has_table(table):
+        return set()
+    return {column["name"] for column in inspector.get_columns(table)}
+
+
+def _alias_live_tides(frame: pl.DataFrame) -> pl.DataFrame:
+    renamed = frame
+    if "target_at_utc" in renamed.columns and "observed_at_utc" not in renamed.columns:
+        renamed = renamed.rename({"target_at_utc": "observed_at_utc"})
+    if "height_cm" in renamed.columns and "tide_cm" not in renamed.columns:
+        renamed = renamed.rename({"height_cm": "tide_cm"})
+    return renamed.select([name for name in TIDE_SCHEMA if name in renamed.columns]).with_columns(
+        [
+            pl.col(name).cast(dtype, strict=False)
+            for name, dtype in TIDE_SCHEMA.items()
+            if name in renamed.columns
+        ]
+    )
 
 
 class SnapshotRepository:
@@ -289,38 +348,18 @@ class SnapshotRepository:
             """,
             ORIGINAL_EXHIBITIONS_SCHEMA,
         )
-        meeting_standings = optional_by_race(
-            "meeting_standings",
-            """
-            SELECT race_id, racer_number, fetch_id, meeting_points, meeting_rank
-            FROM meeting_standings
-            WHERE race_id IN :race_ids
-            """,
-            MEETING_STANDINGS_SCHEMA,
+        meeting_standings = self._fetch_meeting_standings(
+            inspector,
+            races,
+            race_ids,
+            stadium_numbers,
         )
-        comment_analyses = optional_by_race(
-            "racer_comment_analyses",
-            """
-            SELECT race_id, entry_number, fetch_id, comment_score
-            FROM racer_comment_analyses
-            WHERE race_id IN :race_ids
-            """,
-            COMMENT_ANALYSES_SCHEMA,
+        comment_analyses = self._fetch_comment_analyses(
+            inspector,
+            race_ids,
+            entry_programs,
         )
-        if inspector.has_table("tide_observations"):
-            tides = fetch_frame(
-                self._engine,
-                """
-                SELECT stadium_number, fetch_id, observed_at_utc, tide_cm
-                FROM tide_observations
-                WHERE stadium_number IN :stadium_numbers
-                """,
-                TIDE_SCHEMA,
-                {"stadium_numbers": stadium_numbers or [0]},
-                expanding=("stadium_numbers",),
-            )
-        else:
-            tides = pl.DataFrame(schema=TIDE_SCHEMA)
+        tides = self._fetch_tides(inspector, stadium_numbers)
 
         fetch_ids: set[int] = set()
         for frame in (
@@ -370,3 +409,223 @@ class SnapshotRepository:
             "racer_comment_analyses": comment_analyses,
             "tide_observations": tides,
         }
+
+    def _fetch_meeting_standings(
+        self,
+        inspector: object,
+        races: pl.DataFrame,
+        race_ids: list[int],
+        stadium_numbers: list[int],
+    ) -> pl.DataFrame:
+        columns = _table_columns(inspector, "meeting_standings")
+        if not columns or not race_ids:
+            return pl.DataFrame(schema=MEETING_STANDINGS_SCHEMA)
+        if {"race_id", "meeting_points", "meeting_rank"} <= columns:
+            return fetch_frame(
+                self._engine,
+                """
+                SELECT race_id, racer_number, fetch_id, meeting_points, meeting_rank
+                FROM meeting_standings
+                WHERE race_id IN :race_ids
+                """,
+                MEETING_STANDINGS_SCHEMA,
+                {"race_ids": race_ids},
+                expanding=("race_ids",),
+            )
+        if not {"meeting_id", "racer_number", "fetch_id"} <= columns:
+            return pl.DataFrame(schema=MEETING_STANDINGS_SCHEMA)
+
+        race_meetings = self._race_meeting_ids(inspector, races, race_ids, stadium_numbers)
+        meeting_ids = (
+            [int(v) for v in race_meetings["meeting_id"].drop_nulls().unique().to_list()]
+            if race_meetings.height
+            else []
+        )
+        if not meeting_ids:
+            return pl.DataFrame(schema=MEETING_STANDINGS_SCHEMA)
+
+        points_sql = "points" if "points" in columns else "NULL AS points"
+        ranking_sql = "ranking" if "ranking" in columns else "NULL AS ranking"
+        standings = fetch_frame(
+            self._engine,
+            f"""
+            SELECT meeting_id, racer_number, fetch_id, {ranking_sql}, {points_sql}
+            FROM meeting_standings
+            WHERE meeting_id IN :meeting_ids
+            """,
+            MEETING_STANDINGS_LIVE_SCHEMA,
+            {"meeting_ids": meeting_ids},
+            expanding=("meeting_ids",),
+        )
+        if standings.height == 0:
+            return pl.DataFrame(schema=MEETING_STANDINGS_SCHEMA)
+        joined = standings.join(
+            race_meetings.select(
+                pl.col("id").alias("race_id"),
+                "meeting_id",
+            ).drop_nulls("meeting_id"),
+            on="meeting_id",
+            how="inner",
+        )
+        if joined.height == 0:
+            return pl.DataFrame(schema=MEETING_STANDINGS_SCHEMA)
+        return joined.select(
+            pl.col("race_id").cast(pl.Int64),
+            pl.col("racer_number").cast(pl.Int64),
+            pl.col("fetch_id").cast(pl.Int64),
+            pl.col("points").cast(pl.Float64).alias("meeting_points"),
+            pl.col("ranking").cast(pl.Int64).alias("meeting_rank"),
+        )
+
+    def _race_meeting_ids(
+        self,
+        inspector: object,
+        races: pl.DataFrame,
+        race_ids: list[int],
+        stadium_numbers: list[int],
+    ) -> pl.DataFrame:
+        race_columns = _table_columns(inspector, "races")
+        if "meeting_id" in race_columns:
+            return fetch_frame(
+                self._engine,
+                """
+                SELECT id, meeting_id, stadium_number, race_date
+                FROM races
+                WHERE id IN :race_ids
+                """,
+                RACE_MEETING_SCHEMA,
+                {"race_ids": race_ids},
+                expanding=("race_ids",),
+            )
+        if not inspector.has_table("meetings") or races.height == 0:
+            return pl.DataFrame(schema=RACE_MEETING_SCHEMA)
+        meetings = fetch_frame(
+            self._engine,
+            """
+            SELECT id, stadium_number, start_date, end_date
+            FROM meetings
+            WHERE stadium_number IN :stadium_numbers
+            """,
+            MEETINGS_SCHEMA,
+            {"stadium_numbers": stadium_numbers or [0]},
+            expanding=("stadium_numbers",),
+        )
+        rows = []
+        for race in races.iter_rows(named=True):
+            meeting_id = None
+            race_date = race["race_date"]
+            for meeting in meetings.iter_rows(named=True):
+                if meeting["stadium_number"] != race["stadium_number"]:
+                    continue
+                start = meeting["start_date"]
+                end = meeting["end_date"] or start
+                if start is not None and start <= race_date <= end:
+                    meeting_id = meeting["id"]
+                    break
+            rows.append(
+                {
+                    "id": race["id"],
+                    "meeting_id": meeting_id,
+                    "stadium_number": race["stadium_number"],
+                    "race_date": race_date,
+                }
+            )
+        return (
+            pl.DataFrame(rows, schema=RACE_MEETING_SCHEMA)
+            if rows
+            else pl.DataFrame(schema=RACE_MEETING_SCHEMA)
+        )
+
+    def _fetch_comment_analyses(
+        self,
+        inspector: object,
+        race_ids: list[int],
+        entry_programs: pl.DataFrame,
+    ) -> pl.DataFrame:
+        columns = _table_columns(inspector, "racer_comment_analyses")
+        if not columns or not race_ids:
+            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
+        if {"race_id", "entry_number", "comment_score"} <= columns:
+            return fetch_frame(
+                self._engine,
+                """
+                SELECT race_id, entry_number, fetch_id, comment_score
+                FROM racer_comment_analyses
+                WHERE race_id IN :race_ids
+                """,
+                COMMENT_ANALYSES_SCHEMA,
+                {"race_ids": race_ids},
+                expanding=("race_ids",),
+            )
+        if not {"fetch_id", "item_index"} <= columns:
+            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
+        analyses = fetch_frame(
+            self._engine,
+            """
+            SELECT fetch_id, item_index, acceleration_score, straight_score, turn_score
+            FROM racer_comment_analyses
+            """,
+            COMMENT_ANALYSES_LIVE_SCHEMA,
+        )
+        comment_columns = _table_columns(inspector, "racer_comments")
+        if analyses.height == 0 or not {"fetch_id", "item_index", "race_id"} <= comment_columns:
+            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
+        comments = fetch_frame(
+            self._engine,
+            """
+            SELECT fetch_id, item_index, race_id, racer_number
+            FROM racer_comments
+            WHERE race_id IN :race_ids
+            """,
+            RACER_COMMENTS_SCHEMA,
+            {"race_ids": race_ids},
+            expanding=("race_ids",),
+        )
+        joined = analyses.join(comments, on=["fetch_id", "item_index"], how="inner")
+        if joined.height == 0 or entry_programs.height == 0:
+            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
+        entries = entry_programs.select("race_id", "entry_number", "racer_number").unique()
+        with_entry = joined.join(entries, on=["race_id", "racer_number"], how="inner")
+        if with_entry.height == 0:
+            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
+        # Live analyses have no comment_score. Keep the race join and leave the
+        # feature column empty rather than inventing a collector field.
+        return with_entry.select(
+            pl.col("race_id").cast(pl.Int64),
+            pl.col("entry_number").cast(pl.Int64),
+            pl.col("fetch_id").cast(pl.Int64),
+            pl.lit(None).cast(pl.Float64).alias("comment_score"),
+        )
+
+    def _fetch_tides(self, inspector: object, stadium_numbers: list[int]) -> pl.DataFrame:
+        columns = _table_columns(inspector, "tide_observations")
+        if not columns:
+            return pl.DataFrame(schema=TIDE_SCHEMA)
+        if {"observed_at_utc", "tide_cm"} <= columns:
+            return fetch_frame(
+                self._engine,
+                """
+                SELECT stadium_number, fetch_id, observed_at_utc, tide_cm
+                FROM tide_observations
+                WHERE stadium_number IN :stadium_numbers
+                """,
+                TIDE_SCHEMA,
+                {"stadium_numbers": stadium_numbers or [0]},
+                expanding=("stadium_numbers",),
+            )
+        if not {"stadium_number", "fetch_id", "target_at_utc", "height_cm"} <= columns:
+            return pl.DataFrame(schema=TIDE_SCHEMA)
+        live = fetch_frame(
+            self._engine,
+            """
+            SELECT stadium_number, fetch_id, target_at_utc, height_cm
+            FROM tide_observations
+            WHERE stadium_number IN :stadium_numbers
+            """,
+            TIDE_LIVE_SCHEMA,
+            {"stadium_numbers": stadium_numbers or [0]},
+            expanding=("stadium_numbers",),
+        )
+        if live.height == 0:
+            return pl.DataFrame(schema=TIDE_SCHEMA)
+        return _alias_live_tides(live)

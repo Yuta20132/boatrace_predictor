@@ -955,7 +955,8 @@ def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> N
         "CREATE TABLE stadiums (stadium_number INTEGER PRIMARY KEY, name TEXT NOT NULL)",
         """CREATE TABLE races (
             id INTEGER PRIMARY KEY, race_date DATE NOT NULL,
-            stadium_number INTEGER NOT NULL, race_number INTEGER NOT NULL
+            stadium_number INTEGER NOT NULL, race_number INTEGER NOT NULL,
+            meeting_id INTEGER
         )""",
         """CREATE TABLE race_entries (
             race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL,
@@ -1014,19 +1015,35 @@ def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> N
             lap_time_sec REAL, half_lap_time_sec REAL, turn_time_sec REAL, straight_time_sec REAL,
             PRIMARY KEY (race_id, entry_number, fetch_id)
         )""",
+        """CREATE TABLE meetings (
+            id INTEGER PRIMARY KEY, stadium_number INTEGER NOT NULL,
+            start_date DATE NOT NULL, end_date DATE, title TEXT, fetch_id INTEGER
+        )""",
         """CREATE TABLE tide_observations (
             stadium_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
-            observed_at_utc TEXT, tide_cm REAL
+            station_code TEXT NOT NULL, tide_kind TEXT NOT NULL,
+            target_at_utc TEXT NOT NULL, height_cm REAL, datum TEXT,
+            PRIMARY KEY (stadium_number, station_code, tide_kind, target_at_utc, fetch_id)
         )""",
         """CREATE TABLE meeting_standings (
-            race_id INTEGER NOT NULL, racer_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
-            meeting_points REAL, meeting_rank INTEGER,
-            PRIMARY KEY (race_id, racer_number, fetch_id)
+            meeting_id INTEGER NOT NULL, racer_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            ranking INTEGER, score_rate REAL, points INTEGER, penalty_points INTEGER,
+            remarks TEXT, stage_index INTEGER NOT NULL DEFAULT 0, stage_label TEXT,
+            PRIMARY KEY (meeting_id, racer_number, fetch_id, stage_index)
+        )""",
+        """CREATE TABLE racer_comments (
+            fetch_id INTEGER NOT NULL, item_index INTEGER NOT NULL,
+            stadium_number INTEGER NOT NULL, racer_number INTEGER NOT NULL,
+            race_id INTEGER, published_at_utc TEXT, comment_type TEXT NOT NULL,
+            body TEXT NOT NULL, meeting_id INTEGER, page_date DATE,
+            PRIMARY KEY (fetch_id, item_index)
         )""",
         """CREATE TABLE racer_comment_analyses (
-            race_id INTEGER NOT NULL, entry_number INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
-            comment_score REAL,
-            PRIMARY KEY (race_id, entry_number, fetch_id)
+            fetch_id INTEGER NOT NULL, item_index INTEGER NOT NULL,
+            model_version TEXT NOT NULL, prompt_hash TEXT NOT NULL,
+            acceleration_score INTEGER, straight_score INTEGER, turn_score INTEGER,
+            adjustment_planned INTEGER, analyzed_at_utc TEXT NOT NULL,
+            PRIMARY KEY (fetch_id, item_index, model_version, prompt_hash)
         )""",
     ]
     with engine.begin() as conn:
