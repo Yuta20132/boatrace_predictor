@@ -11,9 +11,10 @@ import polars as pl
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.config import Settings, load_yaml_config
-from boatrace_predictor.experiment_config import load_experiment_config
+from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 from boatrace_predictor.features.builder import build_features
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.preflight import processed_dataset_train_failure, run_preflight
 from boatrace_predictor.training.artifacts import (
     git_commit,
     new_run_id,
@@ -66,10 +67,13 @@ def run_train(
     root = Path(artifact_dir) if artifact_dir is not None else Path(settings.artifact_dir)
     run = run_id or new_run_id()
     run_dir = run_directory(root, experiment_name, run)
-    run_dir.mkdir(parents=True, exist_ok=True)
+    resolved_mode = dataset_as_of_mode(experiment, as_of_mode)
 
     if dataset_dir is not None:
         entries = pl.read_parquet(dataset_dir / "entries.parquet")
+        failure = processed_dataset_train_failure(entries, experiment, as_of_mode=as_of_mode)
+        if failure is not None:
+            raise ValueError(failure)
         features = pl.read_parquet(dataset_dir / "features.parquet")
         feature_columns = [c for c in features.columns if c != "race_id"]
         dtypes = {name: str(features.schema[name]) for name in feature_columns}
@@ -77,6 +81,9 @@ def run_train(
         evaluation_counts: dict[str, int] = {}
         race_count = int(entries["race_id"].n_unique()) if entries.height else 0
     else:
+        preflight = run_preflight(engine, config_path, as_of_mode=as_of_mode)
+        if not preflight.ready_to_train:
+            raise ValueError(preflight.failure_reason())
         built = run_build_dataset(engine, config_path, as_of_mode=as_of_mode)
         entries = built.entries
         feature_result = build_features(
@@ -96,6 +103,8 @@ def run_train(
         raise ValueError("no trainable labeled rows")
     if train_entries.filter(pl.col("is_trainable")).height == 0:
         raise ValueError("no trainable labeled rows")
+
+    run_dir.mkdir(parents=True, exist_ok=True)
 
     models = train_finish_order_models(
         train_entries,
@@ -118,7 +127,7 @@ def run_train(
             "git_commit": git_commit(),
             "trained_at_utc": datetime.now(UTC).isoformat(),
             "seed": seed,
-            "as_of_mode": as_of_mode or experiment.get("dataset", {}).get("as_of_mode", "strict"),
+            "as_of_mode": resolved_mode,
             "python": platform.python_version(),
             "race_count": race_count,
             "train_entry_rows": train_entries.height,

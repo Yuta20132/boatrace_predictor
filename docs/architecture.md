@@ -16,9 +16,11 @@ This note describes the code on current `master`. Later CLI, artifact, Phase 6â€
 | `inference/` | Load saved models and emit 120 probabilities |
 | `evaluation/` | LogLoss, Brier, hit rates, same-race experiment comparison |
 | `pipelines/build_dataset.py` | Dataset CLI pipeline |
-| `cli.py` | `db-check`, `fetch-day`, `dataset` |
+| `pipelines/preflight.py` | Table, window, label, and as-of readiness without fitting models |
+| `pipelines/train.py` | Train split fit and run artifacts |
+| `cli.py` | `db-check`, `fetch-day`, `dataset`, `preflight`, `train`, `evaluate`, `predict`, `run` |
 
-Design commands `train`, `evaluate`, `predict`, `backtest`, and `run` remain unimplemented on this tree. The design artifact layout under `artifacts/experiments/<experiment>/<run_id>/` is also not on this tree.
+`train` uses the YAML date windows. If preflight finds no trainable labeled rows in the train window, `train` stops with that same report. `backtest` remains unimplemented as a CLI.
 
 ## Data path
 

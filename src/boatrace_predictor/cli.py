@@ -11,6 +11,7 @@ from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.predict import run_predict
 from boatrace_predictor.pipelines.predict_job import run_predict_job
+from boatrace_predictor.pipelines.preflight import run_preflight
 from boatrace_predictor.pipelines.run import run_experiment
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.repositories.race import RaceRepository
@@ -137,6 +138,37 @@ def dataset(
     )
     if result.output_dir is not None:
         typer.echo(f"wrote={result.output_dir}")
+
+
+@app.command("preflight")
+def preflight(
+    config: Path = typer.Option(
+        Path("configs/experiments/v001_baseline.yaml"),
+        "--config",
+        help="Experiment YAML path.",
+    ),
+    as_of_mode: str | None = typer.Option(
+        None,
+        "--as-of-mode",
+        help=(
+            "Point-in-time mode. Default is strict. exploratory is an explicit "
+            "opt-in and stays labeled exploratory_bulk."
+        ),
+    ),
+) -> None:
+    """Report missing tables, date windows, labels, and as-of conditions.
+
+    Does not fit models. Exits 1 when the configured train window cannot train.
+    """
+    settings = Settings()
+    engine = create_readonly_engine(settings)
+    try:
+        result = run_preflight(engine, config, as_of_mode=as_of_mode)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(result.report())
+    if not result.ready_to_train:
+        raise typer.Exit(code=1)
 
 
 @app.command("train")

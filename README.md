@@ -26,7 +26,7 @@
 
 設計書のロードマップでは、Phase 1 の完了条件を「Docker・uv・DB接続」とし、収集用テーブルを更新せず大村の1日分を取得できることとしています。
 
-現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、表入力の特徴量生成、条件付き3連単120通りの確率計算、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。既定の `strict` モードは `available_at_utc <= prediction_at_utc` を満たす行だけを使います。一括取得した履歴行は、明示した `exploratory` モードでのみデータセットと特徴量に使え、締切前に既知だった行としては扱いません。実データの学習・評価・バックテストは、履歴行と保存済みモデルが揃うまで実行しません。バックテストのCLIは設計書上の仕様案です。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
+現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、学習前の preflight、表入力の特徴量生成、条件付き3連単120通りの確率計算、学習、評価、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。既定の `strict` モードは `available_at_utc <= prediction_at_utc` を満たす行だけを使います。一括取得した履歴行は、明示した `exploratory` モードでのみデータセットと特徴量に使え、締切前に既知だった行としては扱いません。学習は YAML の期間を使い、学習分割にラベル付き行が無いときは preflight と同じ理由で止まります。実データの精度とバックテストは、履歴行と保存済みモデルが揃うまで判断しません。バックテストのCLIは設計書上の仕様案です。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
 
 ## リポジトリ構成
 
@@ -141,7 +141,7 @@ Compose は CLI をエントリーポイントにし、サブコマンドを直�
 
 ### 現在使えるコマンド
 
-接続確認、大村の1日分取得、データセット組み立て、および保存済みモデルを使う予測ジョブ骨格です。日付を省略すると、その場で取得できる最新の開催日を使います。`dataset` は収集用テーブルを更新しません。`predict-job` は欠損モデル、欠損入力、遅延、タイムアウトを記録します。保存済みの実モデルと締切前の行が揃うまでの配線確認であり、ミニPCでの本番推論完了を意味しません。
+接続確認、大村の1日分取得、データセット組み立て、学習前確認、学習、評価、および保存済みモデルを使う予測ジョブ骨格です。日付を省略すると、その場で取得できる最新の開催日を使います。`dataset`、`preflight`、`train` は収集用テーブルを更新しません。`preflight` はモデルを学習せず、足りない表・期間・ラベル件数・時点条件を出します。`predict-job` は欠損モデル、欠損入力、遅延、タイムアウトを記録します。保存済みの実モデルと締切前の行が揃うまでの配線確認であり、ミニPCでの本番推論完了を意味しません。
 
 既定は `strict` です。予測時刻より後に利用可能になった番組・展示・気象は使いません。確定版をレース後に一括取得した履歴は、`--as-of-mode exploratory` を付けたときだけ組み立てます。探索用の行は `evaluation_kind=exploratory_bulk` とし、締切前を再現できたレース（`reconstructed_pre_deadline`）とは件数を分けて出します。気象はどちらのモードでも `phase=preview` だけを使い、結果時点の気象は使いません。
 
@@ -152,8 +152,33 @@ docker compose run --rm predictor dataset --config configs/experiments/v001_base
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --as-of-mode exploratory
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --start-date 2024-06-01 --end-date 2024-06-01
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --no-labels
+docker compose run --rm predictor preflight --config configs/experiments/v001_baseline.yaml
+docker compose run --rm predictor train --config configs/experiments/v001_baseline.yaml
 docker compose run --rm predictor predict-job --model-dir artifacts/models --stadium 24 --date 2026-12-19 --race 12
 ```
+
+### データが揃ったあとの学習
+
+`configs/experiments/v001_baseline.yaml` の期間は変えません。学習は 2022-01-01〜2024-12-31、検証は 2025-01-01〜2025-12-31、テストは 2026-01-01〜2026-11-30、対象は大村（場24）です。必要な収集用テーブルが入り、学習分割にラベル付きの学習可能レースが1件以上あれば、追加のパイプライン作業なしで学習できます。モーター・ボートの世代表は v001 特徴量の条件ではありません。オッズも学習入力ではありません。
+
+既定は `strict` です。番組・展示・`preview` 気象の `available_at_utc` が予測時刻（締切の5分前）以前である必要があります。レース後に一括取得した履歴だけで学習する場合は、`exploratory` を明示します。その行は `exploratory_bulk` のままで、締切前再現の代わりにはなりません。
+
+```bash
+CONFIG=configs/experiments/v001_baseline.yaml
+
+# 学習せずに、表・期間・ラベル件数・時点条件を確認する
+docker compose run --rm predictor preflight --config "$CONFIG"
+# 終了コード 0 なら学習分割に学習可能な行がある
+
+# 締切前に残した取得で学習する（既定 strict）
+docker compose run --rm predictor train --config "$CONFIG"
+
+# 一括履歴だけで学習する場合だけ exploratory を明示する
+docker compose run --rm predictor preflight --config "$CONFIG" --as-of-mode exploratory
+docker compose run --rm predictor train --config "$CONFIG" --as-of-mode exploratory
+```
+
+`preflight` が `ready_to_train=false` のときは、同じ理由で `train` も止まります。検証期間が空でも学習自体は始まり、early stopping は使いません。テスト期間が空のときは学習後の `evaluate` が対象レースを持てません。
 
 テストは CLI のエントリーポイントを上書きして実行します。
 
