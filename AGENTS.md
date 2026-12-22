@@ -14,9 +14,10 @@ This repository builds datasets, features, models, evaluation, inference, and la
 
 ## As-of rules
 
-- Keep `strict` as the default: `available_at_utc <= prediction_at_utc`.
-- Prediction features use weather `phase=preview` only.
-- Exploratory mode is an explicit opt-in and must stay labeled `exploratory_bulk`.
+- v001 training default is `historical` / `exploratory`: stored past rows may be used when every fetch is after the race. Those races stay labeled `exploratory_bulk` and are not reported as pre-deadline reconstruction.
+- `point_in_time` / `strict` remains available: keep a row only when `available_at_utc <= prediction_at_utc`.
+- Live single-race `predict` and `predict-job` stay `point_in_time` unless a mode is set on the CLI.
+- Prediction features use weather `phase=preview` only. Do not fill missing preview weather from result-phase weather.
 - Do not fill missing pre-deadline odds from later prices.
 
 ## Honesty

@@ -15,7 +15,7 @@ Probability evaluation and payout backtests are separate.
 
 These metrics can be computed on synthetic probabilities. Real LogLoss for `v001_baseline` needs the YAML train, validation, and test periods.
 
-Before training, `preflight --config configs/experiments/v001_baseline.yaml` reports missing tables, window race counts, labeled trainable counts, and as-of conditions without fitting models. Default mode is `strict`. `--as-of-mode exploratory` is a separate command path and keeps bulk rows labeled `exploratory_bulk`.
+Before training, `preflight --config configs/experiments/v001_baseline.yaml` reports missing tables, window race counts, labeled trainable counts, and as-of conditions without fitting models. The v001 default is `historical`, which can train on stored past rows fetched after the race and keeps those rows labeled `exploratory_bulk`. `--data-mode point_in_time` (legacy `--as-of-mode strict`) is the pre-deadline reconstruction path.
 
 ## Odds and payouts
 

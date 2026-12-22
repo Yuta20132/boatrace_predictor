@@ -29,6 +29,13 @@ def test_load_v001_baseline_config() -> None:
     config = load_yaml_config(Path("configs/experiments/v001_baseline.yaml"))
     assert config["experiment"]["name"] == "v001_baseline"
     assert config["dataset"]["stadium_numbers"] == [24]
+    assert config["dataset"]["data_mode"] == "historical"
+    assert config["dataset"]["train"] == {"start_date": "2022-01-01", "end_date": "2024-12-31"}
+    assert config["dataset"]["validation"] == {
+        "start_date": "2025-01-01",
+        "end_date": "2025-12-31",
+    }
+    assert config["dataset"]["test"] == {"start_date": "2026-01-01", "end_date": "2026-11-30"}
 
 
 def test_race_repository_fetches_one_day_for_omura() -> None:

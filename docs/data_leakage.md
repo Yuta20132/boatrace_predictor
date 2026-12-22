@@ -1,6 +1,6 @@
 # Data leakage rules
 
-The default is `dataset.data_mode: point_in_time` (legacy `as_of_mode: strict`).
+v001 training defaults to `dataset.data_mode: historical` (legacy `as_of_mode: exploratory`) so stored past rows can train when every fetch is after the race. Those races stay labeled `exploratory_bulk`. Live single-race `predict` and `predict-job` stay `point_in_time` (legacy `as_of_mode: strict`) unless a mode is set on the CLI.
 
 ## Allowed at prediction time
 
@@ -19,7 +19,7 @@ Adding a later preview or result must not change features for the earlier predic
 
 ## Exploratory bulk rows
 
-Use `--data-mode historical` (legacy `--as-of-mode exploratory`) or the matching YAML value to fill missing keys with later snapshots. Earlier eligible rows take priority. Target-race outcomes and result weather remain excluded from features. Those races stay labeled `exploratory_bulk`. They are not treated as reconstructed pre-deadline rows. Exploratory counts are reported separately from `reconstructed_pre_deadline`.
+Historical mode fills missing keys with later snapshots of stored past rows. Earlier eligible rows take priority. Target-race outcomes and result weather remain excluded from features. Weather stays `phase=preview`; missing preview weather is not filled from result-phase weather. Those races stay labeled `exploratory_bulk`. They are not treated as reconstructed pre-deadline rows. Exploratory counts are reported separately from `reconstructed_pre_deadline`. Future pre-deadline collection is not assumed to be present.
 
 ## Labels
 

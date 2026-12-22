@@ -15,11 +15,17 @@ from tests.fixtures.sample_tables import (
 CONFIG = Path("configs/experiments/v001_baseline.yaml")
 
 
-def test_pipeline_strict_default_and_exploratory_counts(tmp_path: Path) -> None:
+def test_pipeline_historical_default_and_point_in_time_override(tmp_path: Path) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, bulk_historical_tables())
 
-    strict = run_build_dataset(engine, CONFIG, output_dir=tmp_path / "strict")
+    strict = run_build_dataset(
+        engine,
+        CONFIG,
+        output_dir=tmp_path / "strict",
+        as_of_mode="point_in_time",
+    )
+    default = run_build_dataset(engine, CONFIG, output_dir=tmp_path / "default")
     exploratory = run_build_dataset(
         engine,
         CONFIG,
@@ -35,6 +41,8 @@ def test_pipeline_strict_default_and_exploratory_counts(tmp_path: Path) -> None:
     bulk_strict = strict.features.filter(strict.features["race_id"] == 301)
     assert bulk_strict["national_win_rate"].null_count() == bulk_strict.height
 
+    assert default.as_of_mode == "exploratory"
+    assert default.evaluation_counts[EVALUATION_EXPLORATORY] == 1
     assert exploratory.as_of_mode == "exploratory"
     assert exploratory.evaluation_counts[EVALUATION_EXPLORATORY] == 1
     assert exploratory.evaluation_counts[EVALUATION_RECONSTRUCTED] >= 1

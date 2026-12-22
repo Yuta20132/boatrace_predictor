@@ -153,7 +153,7 @@ def test_empty_collector_tables_build_zero_races(tmp_path: Path) -> None:
     result = run_build_dataset(engine, CONFIG, output_dir=tmp_path)
     assert result.races.height == 0
     assert result.entries.height == 0
-    assert result.as_of_mode == "strict"
+    assert result.as_of_mode == "exploratory"
 
 
 def test_preview_weather_only() -> None:

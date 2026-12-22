@@ -67,7 +67,7 @@ def test_preflight_ready_when_yaml_windows_have_labeled_rows() -> None:
     write_tables_to_sqlite(engine, trainable_split_tables())
     result = run_preflight(engine, CONFIG)
     assert result.ready_to_train is True
-    assert result.as_of_mode == "strict"
+    assert result.as_of_mode == "exploratory"
     assert result.required_tables_missing == []
     assert result.windows["train"].labeled_trainable == 18
     assert result.windows["validation"].labeled_trainable == 8
@@ -113,7 +113,7 @@ def test_preflight_reports_missing_required_table() -> None:
 def test_preflight_strict_reports_late_fetches_and_exploratory_can_train() -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, _late_bulk_tables())
-    strict = run_preflight(engine, CONFIG)
+    strict = run_preflight(engine, CONFIG, as_of_mode="point_in_time")
     assert strict.ready_to_train is False
     assert strict.windows["train"].race_count == 18
     assert strict.windows["train"].labeled_trainable == 0
@@ -122,16 +122,18 @@ def test_preflight_strict_reports_late_fetches_and_exploratory_can_train() -> No
     report = strict.report()
     assert "strict as-of left 0 trainable labeled races" in report
     assert "available_at_utc <= prediction_at_utc" in report
-    assert "--as-of-mode exploratory" in report
+    assert "--data-mode historical" in report
     assert "no trainable labeled rows" in report
 
-    exploratory = run_preflight(engine, CONFIG, as_of_mode="exploratory")
-    assert exploratory.ready_to_train is True
-    assert exploratory.as_of_mode == "exploratory"
-    assert exploratory.windows["train"].labeled_trainable == 18
-    assert exploratory.windows["train"].exploratory_bulk == 18
-    assert "evaluation_kind" not in exploratory.report()
-    assert "exploratory_bulk=18" in exploratory.report()
+    default = run_preflight(engine, CONFIG)
+    assert default.ready_to_train is True
+    assert default.as_of_mode == "exploratory"
+    assert default.windows["train"].labeled_trainable == 18
+    assert default.windows["train"].exploratory_bulk == 18
+    assert default.windows["train"].reconstructed_pre_deadline == 0
+    assert "evaluation_kind" not in default.report()
+    assert "exploratory_bulk=18" in default.report()
+    assert "weather_phase=preview" in default.report()
 
 
 def test_train_empty_window_fails_with_preflight_reason(tmp_path: Path) -> None:
@@ -189,6 +191,44 @@ def test_preflight_cli_succeeds_on_trainable_fixture(monkeypatch) -> None:
     assert "labeled_trainable=18" in result.stdout
 
 
+def test_default_train_uses_stored_past_rows_and_labels_exploratory_bulk(
+    tmp_path: Path, monkeypatch
+) -> None:
+    engine = create_engine("sqlite:///:memory:", future=True)
+    write_tables_to_sqlite(engine, _late_bulk_tables())
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
+    config = _write_fast_configs(tmp_path)
+    args = ["--config", str(config)]
+    result = runner.invoke(app, ["preflight", *args])
+    assert result.exit_code == 0, result.output
+    assert "as_of_mode=exploratory" in result.output
+    assert "exploratory_bulk=18" in result.output
+    assert "weather_phase=preview" in result.output
+    result = runner.invoke(app, ["train", *args, "--artifact-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    run = next(tmp_path.rglob("metadata.json")).parent
+    metadata = json.loads((run / "metadata.json").read_text())
+    assert metadata["train_entry_rows"] == 18 * 6
+    assert metadata["data_mode"] == "historical"
+    assert metadata["as_of_mode"] == "exploratory"
+    assert metadata["evaluation_counts"]["exploratory_bulk"] == 30
+    assert metadata["evaluation_counts"].get("reconstructed_pre_deadline", 0) == 0
+    assert (run / "models/third_place.txt").exists()
+    saved = yaml.safe_load((run / "config.yaml").read_text())
+    assert saved["dataset"]["data_mode"] == "historical"
+    assert dataset_as_of_mode(saved) == "exploratory"
+    evaluated = run_evaluate(
+        engine,
+        metadata["experiment"],
+        metadata["run_id"],
+        config_path=config,
+        artifact_dir=tmp_path,
+        split="validation",
+    )
+    assert evaluated.metrics["data_mode"] == "historical"
+    assert evaluated.metrics["evaluation_counts"] == {"exploratory_bulk": evaluated.race_count}
+
+
 def test_historical_cli_trains_bulk_and_saves_effective_mode(tmp_path: Path, monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, _late_bulk_tables())
@@ -226,11 +266,14 @@ def test_historical_yaml_and_point_in_time_override(tmp_path: Path) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, _late_bulk_tables())
     path = _write_fast_configs(tmp_path)
-    config = yaml.safe_load(path.read_text())
-    config["dataset"]["data_mode"] = "historical"
-    path.write_text(yaml.safe_dump(config))
     assert run_preflight(engine, path).ready_to_train
     assert not run_preflight(engine, path, as_of_mode="point_in_time").ready_to_train
+    config = yaml.safe_load(path.read_text())
+    config["dataset"]["data_mode"] = "point_in_time"
+    point_in_time_path = tmp_path / "point_in_time.yaml"
+    point_in_time_path.write_text(yaml.safe_dump(config))
+    assert not run_preflight(engine, point_in_time_path).ready_to_train
+    assert run_preflight(engine, point_in_time_path, as_of_mode="historical").ready_to_train
     run_build_dataset(engine, path, output_dir=tmp_path)
     with pytest.raises(ValueError, match="does not match"):
         run_train(engine, path, dataset_dir=tmp_path, as_of_mode="point_in_time")

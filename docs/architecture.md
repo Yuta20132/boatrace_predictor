@@ -30,7 +30,7 @@ This note describes the code on current `master`. Later CLI, artifact, Phase 6â€
 4. Build features from those rows.
 5. Attach finish labels only for training and labeled evaluation.
 
-Strict mode is the default. Exploratory mode is an explicit opt-in and labels bulk rows `exploratory_bulk`.
+v001 training defaults to historical / exploratory assembly of stored past rows and labels those races `exploratory_bulk`. Point-in-time / strict assembly remains available and is the live single-race prediction default.
 
 ## What fixtures can prove
 

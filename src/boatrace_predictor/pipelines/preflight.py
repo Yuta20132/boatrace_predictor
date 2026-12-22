@@ -320,9 +320,9 @@ def _reasons_and_notes(
         and (exploratory_train_labeled or 0) > 0
     ):
         notes.append(
-            "exploratory mode can assemble train labels from later bulk rows; "
-            "pass --as-of-mode exploratory explicitly. Those rows stay exploratory_bulk "
-            "and are not reconstructed_pre_deadline."
+            "historical mode can assemble train labels from later bulk rows; "
+            "pass --data-mode historical (legacy --as-of-mode exploratory). "
+            "Those rows stay exploratory_bulk and are not reconstructed_pre_deadline."
         )
 
     validation = windows["validation"]
