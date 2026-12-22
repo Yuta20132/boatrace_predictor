@@ -1,6 +1,6 @@
 # Data leakage rules
 
-The default as-of mode is `strict`.
+The default is `dataset.data_mode: point_in_time` (legacy `as_of_mode: strict`).
 
 ## Allowed at prediction time
 
@@ -8,7 +8,7 @@ The default as-of mode is `strict`.
 - Previews and conditions available by that time
 - Weather rows with `phase=preview` that were available by that time
 
-## Not allowed as features
+## Exclusions in point_in_time mode
 
 - Target-race start timing, actual course, finish order, payouts, and result-phase weather
 - Exhibition, program, or weather rows whose `available_at_utc` is after the prediction time
@@ -19,7 +19,7 @@ Adding a later preview or result must not change features for the earlier predic
 
 ## Exploratory bulk rows
 
-Rows fetched after the race can be assembled only when `--as-of-mode exploratory` or the matching YAML value is set. Those races stay labeled `exploratory_bulk`. They are not treated as reconstructed pre-deadline rows. Exploratory counts are reported separately from `reconstructed_pre_deadline`.
+Use `--data-mode historical` (legacy `--as-of-mode exploratory`) or the matching YAML value to fill missing keys with later snapshots. Earlier eligible rows take priority. Target-race outcomes and result weather remain excluded from features. Those races stay labeled `exploratory_bulk`. They are not treated as reconstructed pre-deadline rows. Exploratory counts are reported separately from `reconstructed_pre_deadline`.
 
 ## Labels
 
