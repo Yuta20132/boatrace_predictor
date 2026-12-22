@@ -105,14 +105,14 @@ def _odds_tables() -> dict[str, pl.DataFrame]:
     tables["trifecta_odds"] = pl.DataFrame(odds_rows)
     tables["payouts"] = pl.DataFrame(
         {
-            "race_id": [426, 429],
-            "fetch_id": [40, 40],
-            "bet_type": ["trifecta", "trifecta"],
-            "item_index": [0, 0],
-            "combination": ["1-2-3", "4-1-2"],
-            "amount_yen": [1800, 1600],
-            "label": [None, None],
-            "popularity": [1, 1],
+            "race_id": [426, 427, 428, 429],
+            "fetch_id": [40, 40, 40, 40],
+            "bet_type": ["trifecta", "trifecta", "trifecta", "trifecta"],
+            "item_index": [0, 0, 0, 0],
+            "combination": ["1-2-3", "2-1-3", "3-1-2", "4-1-2"],
+            "amount_yen": [1800, 2100, 900, 1600],
+            "label": [None, None, None, None],
+            "popularity": [1, 1, 1, 1],
         }
     )
     return tables
@@ -133,10 +133,19 @@ def test_evaluate_reports_odds_metrics_separately(tmp_path: Path) -> None:
         split="test",
     )
     assert "log_loss" in result.metrics
+    payouts = result.metrics["payouts"]
     odds = result.metrics["odds"]
-    assert "return_rate" not in {key for key in result.metrics if key != "odds"}
+    assert payouts["evaluation"] == "confirmed_payout_settlement"
+    assert payouts["uses_pre_deadline_odds"] is False
+    assert payouts["bet_count"] == 4
+    assert payouts["skipped_no_payout"] == 0
+    assert "return_rate" not in {key for key in result.metrics if key not in {"odds", "payouts"}}
     assert odds["race_count"] == 4
     assert odds["skipped_no_odds"] >= 2
+    assert (trained.run_dir / "reports" / "payouts.csv").exists()
+    payout_bets = pl.read_csv(trained.run_dir / "reports" / "payouts.csv")
+    assert "odds" not in payout_bets.columns
+    assert payout_bets.height == 4
     assert (trained.run_dir / "reports" / "backtest.csv").exists()
     bets = pl.read_csv(trained.run_dir / "reports" / "backtest.csv")
     if bets.height:
@@ -144,7 +153,7 @@ def test_evaluate_reports_odds_metrics_separately(tmp_path: Path) -> None:
         assert set(bets["race_id"].to_list()) <= {426, 429}
 
 
-def test_confirmed_payouts_without_odds_do_not_create_bets(tmp_path: Path) -> None:
+def test_confirmed_payouts_without_odds_still_settle_return(tmp_path: Path) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     tables = _odds_tables()
     tables["odds_snapshots"] = tables["odds_snapshots"].head(0)
@@ -161,11 +170,17 @@ def test_confirmed_payouts_without_odds_do_not_create_bets(tmp_path: Path) -> No
         config_path=config_path,
         split="test",
     )
+    payouts = result.metrics["payouts"]
     odds = result.metrics["odds"]
+    assert payouts["evaluation"] == "confirmed_payout_settlement"
+    assert payouts["uses_pre_deadline_odds"] is False
+    assert payouts["bet_count"] == 4
+    assert payouts["skipped_no_payout"] == 0
     assert odds["bet_count"] == 0
     assert odds["skipped_no_odds"] == 4
-    assert odds["return_rate"] == 0.0
     assert "log_loss" in result.metrics
+    payout_bets = pl.read_csv(trained.run_dir / "reports" / "payouts.csv")
+    assert "odds" not in payout_bets.columns
 
 
 def test_later_odds_do_not_fill_missing_pre_deadline_prices(tmp_path: Path) -> None:
@@ -185,9 +200,9 @@ def test_later_odds_do_not_fill_missing_pre_deadline_prices(tmp_path: Path) -> N
         config_path=config_path,
         split="test",
     )
-    assert result.bet_count == 0
-    assert result.metrics["skipped_no_odds"] == 4
-    assert result.metrics["return_rate"] == 0.0
+    assert result.metrics["payouts"]["bet_count"] == 4
+    assert result.metrics["odds"]["bet_count"] == 0
+    assert result.metrics["odds"]["skipped_no_odds"] == 4
 
 
 def test_backtest_cli(tmp_path: Path, monkeypatch) -> None:
@@ -212,5 +227,5 @@ def test_backtest_cli(tmp_path: Path, monkeypatch) -> None:
         ],
     )
     assert result.exit_code == 0, result.stdout
-    assert "return_rate=" in result.stdout
-    assert "skipped_no_odds=" in result.stdout
+    assert "payout_evaluation=confirmed_payout_settlement" in result.stdout
+    assert "payout_return_rate=" in result.stdout

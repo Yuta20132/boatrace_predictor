@@ -67,6 +67,11 @@ def test_evaluate_writes_metrics_and_predictions(tmp_path: Path) -> None:
     assert "log_loss" in result.metrics
     assert "24" in result.metrics["by_stadium"]
     assert result.metrics["split"] == "test"
+    assert "payouts" in result.metrics
+    assert result.metrics["payouts"]["evaluation"] == "confirmed_payout_settlement"
+    assert result.metrics["payouts"]["uses_pre_deadline_odds"] is False
+    assert result.metrics["payouts"]["skipped_no_payout"] == 4
+    assert result.metrics["payouts"]["bet_count"] == 0
     assert "odds" in result.metrics
     assert result.metrics["odds"]["skipped_no_odds"] == 4
     assert result.metrics["odds"]["bet_count"] == 0
@@ -95,6 +100,7 @@ def test_evaluate_cli(tmp_path: Path, monkeypatch) -> None:
     )
     assert result.exit_code == 0, result.stdout
     assert "log_loss=" in result.stdout
+    assert "payout_evaluation=confirmed_payout_settlement" in result.stdout
     assert "skipped_no_odds=" in result.stdout
 
 

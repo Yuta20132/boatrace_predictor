@@ -20,7 +20,7 @@ This note describes the code on current `master`. Later CLI, artifact, and Phase
 | `pipelines/train.py` | Train split fit and run artifacts |
 | `cli.py` | `db-check`, `fetch-day`, `dataset`, `preflight`, `train`, `evaluate`, `backtest`, `predict`, `run` |
 
-`train` uses the YAML date windows. If preflight finds no trainable labeled rows in the train window, `train` stops with that same report. `evaluate` writes accuracy metrics and a separate odds return section. `backtest` scores a saved run with pre-deadline odds and confirmed payouts.
+`train` uses the YAML date windows. If preflight finds no trainable labeled rows in the train window, `train` stops with that same report. `evaluate` writes accuracy metrics, a confirmed-payout settlement section, and a separate pre-deadline odds return section. `backtest` scores a saved run with confirmed payouts even when odds tables are empty.
 
 ## Data path
 

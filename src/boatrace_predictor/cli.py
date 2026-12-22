@@ -246,12 +246,15 @@ def evaluate(
         )
     except (ValueError, FileNotFoundError) as exc:
         raise typer.BadParameter(str(exc)) from exc
+    payouts = result.metrics.get("payouts") or {}
     odds = result.metrics.get("odds") or {}
     typer.echo(
         f"experiment={result.experiment} run_id={result.run_id} "
         f"races={result.race_count} log_loss={result.metrics['log_loss']} "
+        f"payout_evaluation={payouts.get('evaluation')} "
+        f"payout_bets={payouts.get('bet_count')} "
+        f"payout_return_rate={payouts.get('return_rate')} "
         f"odds_bets={odds.get('bet_count')} skipped_no_odds={odds.get('skipped_no_odds')} "
-        f"return_rate={odds.get('return_rate')} "
         f"wrote={result.run_dir / 'metrics.json'}"
     )
 
@@ -266,7 +269,7 @@ def backtest(
     as_of_mode: str | None = _mode_option(),
     dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
 ) -> None:
-    """Score a saved run with pre-deadline odds and confirmed payouts."""
+    """Score a saved run with confirmed payouts. Odds return stays separate."""
     engine = _cli_engine()
     try:
         result = run_backtest_pipeline(
@@ -281,12 +284,14 @@ def backtest(
         )
     except (ValueError, FileNotFoundError) as exc:
         raise typer.BadParameter(str(exc)) from exc
+    payouts = result.metrics["payouts"]
     typer.echo(
         f"experiment={result.experiment} run_id={result.run_id} "
         f"races={result.race_count} bets={result.bet_count} "
-        f"skipped_no_odds={result.metrics['skipped_no_odds']} "
-        f"return_rate={result.metrics['return_rate']} "
-        f"wrote={result.run_dir / 'reports' / 'backtest.csv'}"
+        f"payout_evaluation={payouts['evaluation']} "
+        f"skipped_no_payout={payouts['skipped_no_payout']} "
+        f"payout_return_rate={payouts['return_rate']} "
+        f"wrote={result.run_dir / 'reports' / 'payouts.csv'}"
     )
 
 

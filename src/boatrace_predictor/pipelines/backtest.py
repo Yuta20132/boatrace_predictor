@@ -1,4 +1,4 @@
-"""Evaluate a saved run with pre-deadline odds and confirmed payouts."""
+"""Evaluate a saved run with confirmed payouts and optional pre-deadline odds."""
 
 from __future__ import annotations
 
@@ -9,6 +9,12 @@ from pathlib import Path
 import polars as pl
 from sqlalchemy.engine import Engine
 
+from boatrace_predictor.backtesting.payout_settlement import (
+    EVALUATION_KIND,
+    TICKET_RULE,
+    PayoutSettlementResult,
+    settle_confirmed_payouts,
+)
 from boatrace_predictor.backtesting.simulator import BacktestResult, run_backtest
 from boatrace_predictor.config import Settings
 from boatrace_predictor.datasets.modes import data_mode_name
@@ -32,12 +38,32 @@ class BacktestPipelineResult:
 
 
 def odds_metrics(result: BacktestResult) -> dict[str, object]:
-    """Odds-based return metrics, separate from probability accuracy."""
+    """Pre-deadline odds return metrics, separate from probability accuracy."""
     return {
+        "evaluation": "pre_deadline_odds_return",
+        "uses_pre_deadline_odds": True,
         "race_count": int(result.bets.height) + result.skipped_no_odds + result.skipped_no_ticket,
         "bet_count": int(result.bets.height),
         "skipped_no_odds": result.skipped_no_odds,
         "skipped_no_ticket": result.skipped_no_ticket,
+        "stake": result.stake,
+        "returned": result.returned,
+        "return_rate": result.return_rate,
+        "max_drawdown": result.max_drawdown,
+        "refunds": result.refunds,
+    }
+
+
+def payout_metrics(result: PayoutSettlementResult) -> dict[str, object]:
+    """Confirmed payout settlement. Not a pre-deadline odds return."""
+    return {
+        "evaluation": EVALUATION_KIND,
+        "uses_pre_deadline_odds": False,
+        "ticket_rule": TICKET_RULE,
+        "race_count": int(result.bets.height) + result.skipped_no_payout,
+        "bet_count": int(result.bets.height),
+        "skipped_no_payout": result.skipped_no_payout,
+        "hits": result.hits,
         "stake": result.stake,
         "returned": result.returned,
         "return_rate": result.return_rate,
@@ -79,17 +105,38 @@ def write_backtest_csv(result: BacktestResult, path: Path) -> Path:
     return path
 
 
-def attach_odds_evaluation(
+def score_predictions_with_payouts(
+    engine: Engine,
+    predictions: dict[int, list[TrifectaProbability]],
+) -> PayoutSettlementResult:
+    """Settle saved-run top tickets with confirmed trifecta payouts."""
+    race_ids = sorted(predictions)
+    repo = OddsRepository(engine)
+    payouts = repo.fetch_payouts(race_ids)
+    refunds = repo.fetch_refunds(race_ids)
+    return settle_confirmed_payouts(predictions, payouts, refunds)
+
+
+def write_payout_csv(result: PayoutSettlementResult, path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    result.bets.write_csv(path)
+    return path
+
+
+def attach_return_evaluation(
     engine: Engine,
     run_dir: Path,
     predictions: dict[int, list[TrifectaProbability]],
     races: pl.DataFrame,
     metrics: dict[str, object],
 ) -> dict[str, object]:
-    """Add odds metrics without mixing them into accuracy scores."""
-    result = score_predictions_with_odds(engine, predictions, races)
-    metrics["odds"] = odds_metrics(result)
-    write_backtest_csv(result, run_dir / "reports" / "backtest.csv")
+    """Add payout settlement and optional odds return, separate from accuracy."""
+    payout_result = score_predictions_with_payouts(engine, predictions)
+    metrics["payouts"] = payout_metrics(payout_result)
+    write_payout_csv(payout_result, run_dir / "reports" / "payouts.csv")
+    odds_result = score_predictions_with_odds(engine, predictions, races)
+    metrics["odds"] = odds_metrics(odds_result)
+    write_backtest_csv(odds_result, run_dir / "reports" / "backtest.csv")
     return metrics
 
 
@@ -176,15 +223,15 @@ def run_backtest_pipeline(
     if not labeled_predictions:
         raise ValueError("no overlapping race IDs to evaluate")
 
-    result = score_predictions_with_odds(engine, labeled_predictions, split_races)
-    metrics = odds_metrics(result)
+    metrics: dict[str, object] = {}
+    attach_return_evaluation(engine, run_dir, labeled_predictions, split_races, metrics)
+    payouts = metrics["payouts"]
     metrics["split"] = split
     metrics["run_id"] = run_id
     metrics["experiment"] = experiment
     metrics["training_as_of_mode"] = metadata.get("as_of_mode")
     metrics["as_of_mode"] = mode
     metrics["data_mode"] = data_mode_name(mode)
-    write_backtest_csv(result, run_dir / "reports" / "backtest.csv")
     (run_dir / "odds_metrics.json").write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8",
@@ -194,6 +241,6 @@ def run_backtest_pipeline(
         run_id=run_id,
         run_dir=run_dir,
         metrics=metrics,
-        race_count=int(metrics["race_count"]),
-        bet_count=int(metrics["bet_count"]),
+        race_count=int(payouts["race_count"]),
+        bet_count=int(payouts["bet_count"]),
     )
