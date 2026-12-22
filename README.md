@@ -26,7 +26,7 @@
 
 設計書のロードマップでは、Phase 1 の完了条件を「Docker・uv・DB接続」とし、収集用テーブルを更新せず大村の1日分を取得できることとしています。
 
-現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、学習前の preflight、表入力の特徴量生成、条件付き3連単120通りの確率計算、学習、評価、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。既定の `strict` モードは `available_at_utc <= prediction_at_utc` を満たす行だけを使います。一括取得した履歴行は、明示した `exploratory` モードでのみデータセットと特徴量に使え、締切前に既知だった行としては扱いません。学習は YAML の期間を使い、学習分割にラベル付き行が無いときは preflight と同じ理由で止まります。実データの精度とバックテストは、履歴行と保存済みモデルが揃うまで判断しません。バックテストのCLIは設計書上の仕様案です。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
+現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、学習前の preflight、表入力の特徴量生成、条件付き3連単120通りの確率計算、学習、評価、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。`v001_baseline` の既定学習は、すでに保存されている過去行を使います。取得がレース後でも学習でき、そのレースは `exploratory_bulk` と記録し、締切前を再現した行としては扱いません。`point_in_time`（旧 `strict`）は `available_at_utc <= prediction_at_utc` を満たす行だけを使い、単一レースの `predict` と `predict-job` は CLI で明示しない限りこの経路です。学習は YAML の期間を使い、学習分割にラベル付き行が無いときは preflight と同じ理由で止まります。実データの精度とバックテストは、履歴行と保存済みモデルが揃うまで判断しません。バックテストのCLIは設計書上の仕様案です。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
 
 ## リポジトリ構成
 
@@ -147,18 +147,18 @@ Compose は CLI をエントリーポイントにし、サブコマンドを直�
 
 | `dataset.data_mode` | 旧指定 `as_of_mode` | 入力の選び方 |
 |---|---|---|
-| `point_in_time`（既定） | `strict` | 締切5分前までに利用できた履歴だけを使う。締切を復元できないレースは `missing_deadline` で除外する。 |
-| `historical` | `exploratory` | 締切前の履歴を優先し、該当する行がない場合に後日一括取得した番組・展示・展示時気象などで補う。 |
+| `historical`（v001 の既定） | `exploratory` | 締切前の履歴を優先し、該当する行がない場合に保存済みの過去行（後日一括取得した番組・展示・展示時気象など）で補う。取得がレース後でも学習に使える。 |
+| `point_in_time` | `strict` | 締切5分前までに利用できた履歴だけを使う。締切を復元できないレースは `missing_deadline` で除外する。 |
 
-どちらも確定着順は正解ラベルに使います。本番ST、本番進入、着順、払戻、結果時の気象は入力に含めません。事後訂正を含む可能性があるため、後日取得分を使ったレースは `exploratory_bulk` と記録します。締切前を再現できた `reconstructed_pre_deadline` との件数の内訳は `exclusions.json` の `evaluation_counts` で確認できます。
+どちらも確定着順は正解ラベルに使います。本番ST、本番進入、着順、払戻、結果時の気象は入力に含めません。気象特徴量は `race_weather.phase = 'preview'` だけを使い、欠けた展示時気象を結果時気象で埋めません。事後訂正を含む可能性があるため、後日取得分を使ったレースは `exploratory_bulk` と記録します。締切前を再現できた `reconstructed_pre_deadline` との件数の内訳は `exclusions.json` の `evaluation_counts` で確認できます。
 
-毎回同じ設定で学習する場合は、`configs/experiments/v001_baseline.yaml` の既存の `dataset` 内で `data_mode: historical` に変更します。単発の実験では次節の `--data-mode` がYAMLより優先されます。従来の `--as-of-mode exploratory` も使えます。単一レースの `predict` と `predict-job` は学習設定を引き継がず、CLIで明示しない限り `point_in_time` で動きます。
+`configs/experiments/v001_baseline.yaml` の既定は `data_mode: historical` です。締切前の取得履歴だけで組み立てるときは YAML を `point_in_time` にするか、`--data-mode point_in_time` を指定します。単発の実験では `--data-mode` がYAMLより優先されます。従来の `--as-of-mode` も使えます。単一レースの `predict` と `predict-job` は学習設定を引き継がず、CLIで明示しない限り `point_in_time` で動きます。将来集める締切前データは、この既定学習の前提ではありません。
 
 ```bash
 docker compose run --rm predictor db-check
 docker compose run --rm predictor fetch-day --stadium 24 --date 2026-12-19
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml
-docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --as-of-mode exploratory
+docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --data-mode point_in_time
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --start-date 2024-06-01 --end-date 2024-06-01
 docker compose run --rm predictor dataset --config configs/experiments/v001_baseline.yaml --no-labels
 docker compose run --rm predictor preflight --config configs/experiments/v001_baseline.yaml
@@ -170,17 +170,17 @@ docker compose run --rm predictor predict-job --model-dir artifacts/models --sta
 
 `configs/experiments/v001_baseline.yaml` の期間は変えません。学習は 2022-01-01〜2024-12-31、検証は 2025-01-01〜2025-12-31、テストは 2026-01-01〜2026-11-30、対象は大村（場24）です。必要な収集用テーブルが入り、学習分割にラベル付きの学習可能レースが1件以上あれば、追加のパイプライン作業なしで学習できます。モーター・ボートの世代表は v001 特徴量の条件ではありません。オッズも学習入力ではありません。
 
-一括取得データを使うときは、次の順で実行します。評価には学習時に表示された `run_id` を使います。
+保存済みの過去行で学習するときは、次の順で実行します。既定の `train` は締切前の取得を待ちません。評価には学習時に表示された `run_id` を使います。検証分割の採点も同じ既定モードです。テスト分割は CLI 既定のままです。
 
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
-docker compose run --rm predictor preflight --config "$CONFIG" --data-mode historical
-docker compose run --rm predictor train --config "$CONFIG" --data-mode historical
+docker compose run --rm predictor preflight --config "$CONFIG"
+docker compose run --rm predictor train --config "$CONFIG"
 docker compose run --rm predictor evaluate --experiment v001_baseline --run-id "$RUN_ID" \
-  --config "$CONFIG" --split validation --data-mode historical
+  --config "$CONFIG" --split validation
 ```
 
-締切前の取得履歴だけで検証するときは、各コマンドで `--data-mode point_in_time` を指定します。`--dataset-dir` で既存のParquetを使う場合も、作成時と同じモードを指定してください。学習時の設定は実行ごとの `config.yaml` と `metadata.json` に保存されます。`metrics.json` の `data_mode` は評価時のモードです。学習時のモードは `training_as_of_mode` に旧名称で残ります。
+締切前の取得履歴だけで検証するときは、各コマンドで `--data-mode point_in_time` を指定します。`--dataset-dir` で既存のParquetを使う場合も、作成時と同じモードを指定してください。学習時の設定は実行ごとの `config.yaml` と `metadata.json` に保存されます。`metrics.json` の `data_mode` は評価時のモードです。学習時のモードは `training_as_of_mode` に旧名称で残ります。保存済み過去行で学習した実行は `exploratory_bulk` であり、締切前を再現した学習結果ではありません。
 
 `preflight` が `ready_to_train=false` のときは、同じ理由で `train` も止まります。検証期間が空でも学習自体は始まり、early stopping は使いません。テスト期間が空のときは学習後の `evaluate` が対象レースを持てません。
 
@@ -215,18 +215,18 @@ DB_PASSWORD=
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
 uv run boatrace-predictor db-check
-uv run boatrace-predictor dataset --config "$CONFIG" \
-  --as-of-mode exploratory --start-date 2025-01-01 --end-date 2025-12-31
+uv run boatrace-predictor preflight --config "$CONFIG"
+uv run boatrace-predictor train --config "$CONFIG"
 ```
 
-2025 の取得はレース後の一括取得なので、この確認は探索用です。`--as-of-mode exploratory` の行は `exploratory_bulk` であり、締切前を再現した評価ではありません。保存済みの実行IDがあるときだけ、検証分割を探索モードで採点できます。
+保存済みの 2022-2025 行はレース後の取得なので、この学習は `historical` 既定です。行は `exploratory_bulk` であり、締切前を再現した学習ではありません。保存済みの実行IDがあるときだけ、検証分割を同じ既定モードで採点できます。
 
 ```bash
 uv run boatrace-predictor evaluate --experiment v001_baseline --run-id "$RUN_ID" \
-  --split validation --as-of-mode exploratory --config "$CONFIG"
+  --split validation --config "$CONFIG"
 ```
 
-このスキーマに 2022-2024 の学習行は無いので、`v001_baseline` の `train` は学習可能な行が無く止まります。2025 だけでは設計どおりの学習はできません。フィクスチャのテストはライブ DB を使いません。
+ミニPCのスキーマを予測プロセスが読めることが前提です。Mac の Docker MySQL（3307）は 2022-2025 を持ちません。締切前の再取得を待たずに、すでに保存されている過去行で学習します。フィクスチャのテストはライブ DB を使いません。
 
 ### 設計書の実行例（実装予定）
 
@@ -258,7 +258,7 @@ docker compose run --rm predictor predict --experiment v001_baseline --run-id "$
 
 - 対象場: 大村（場コード24）
 - 予測時点: 締切の5分前
-- 時点モード: 既定は `point_in_time`。一括履歴を使う探索は `historical`
+- 時点モード: v001 の既定は `historical`。締切前の再現は `point_in_time`。単一レース予測は明示しない限り `point_in_time`
 - 学習期間: 2022-01-01 から 2024-12-31
 - 検証期間: 2025-01-01 から 2025-12-31
 - テスト期間: 2026-01-01 から 2026-11-30

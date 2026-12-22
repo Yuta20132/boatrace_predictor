@@ -25,7 +25,10 @@ def _mode_option():
         None,
         "--data-mode",
         "--as-of-mode",
-        help="point_in_time (strict) or historical (exploratory, allows later bulk rows).",
+        help=(
+            "point_in_time (strict) or historical (exploratory, allows later bulk rows). "
+            "v001 training defaults to historical. predict stays point_in_time unless set."
+        ),
     )
 
 
@@ -112,7 +115,7 @@ def dataset(
         help="Attach finish labels. Inference assembly uses --no-labels.",
     ),
 ) -> None:
-    """Build a point-in-time dataset with read-only queries."""
+    """Build a dataset with read-only queries using the experiment data mode."""
     settings = Settings()
     engine = _cli_engine()
     target = output_dir
@@ -194,7 +197,11 @@ def train(
         help="Optional processed dataset directory. Rebuilds from the database when omitted.",
     ),
 ) -> None:
-    """Train finish-order models on the train split and write a run ID."""
+    """Train finish-order models on the train split and write a run ID.
+
+    v001 uses stored past rows in historical mode by default. Those races stay
+    labeled exploratory_bulk.
+    """
     engine = _cli_engine()
     try:
         result = run_train(

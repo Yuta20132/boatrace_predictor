@@ -139,9 +139,9 @@ flowchart TD
 
 ### v001 の一括取得データ
 
-`dataset.data_mode: point_in_time` は上記の時点条件を適用する。`historical` では、締切を復元できない場合に最新の有効な締切から5分を引いて基準時刻を置く。番組・展示・展示時気象などは、各レースまたは各艇で基準時刻以前の行を優先し、行がない場合に限り後日取得した最新版を使う。利用可能時刻がNULLの履歴は選ばない。
+`v001_baseline` の既定 `dataset.data_mode: historical` は、すでに保存されている過去行で学習する。取得がレース後でも、締切を復元できない場合に最新の有効な締切から5分を引いて基準時刻を置く。番組・展示・展示時気象などは、各レースまたは各艇で基準時刻以前の行を優先し、行がない場合に限り後日取得した最新版を使う。利用可能時刻がNULLの履歴は選ばない。気象は `phase=preview` だけを使い、欠けた展示時気象を結果時気象で埋めない。`point_in_time` は上記の時点条件を適用する。
 
-後日取得した締切や入力を使ったレースには `exploratory_bulk` を付ける。両モードで学習期間と正解ラベルの条件は共通とする。学習に使ったモードは単一レースの予測に自動継承しない。実運用では `--data-mode point_in_time` を指定する。
+後日取得した締切や入力を使ったレースには `exploratory_bulk` を付ける。両モードで学習期間と正解ラベルの条件は共通とする。学習に使ったモードは単一レースの予測に自動継承しない。実運用の単一レース予測は `--data-mode point_in_time` を既定とする。将来集める締切前データは、保存済み過去行の学習前提ではない。
 
 ### 特徴量と参照先
 
@@ -203,7 +203,7 @@ experiment:
 dataset:
   stadium_numbers: [24]
   prediction_minutes_before_deadline: 5
-  data_mode: point_in_time
+  data_mode: historical
   train: {start_date: "2022-01-01", end_date: "2024-12-31"}
   validation: {start_date: "2025-01-01", end_date: "2025-12-31"}
   test: {start_date: "2026-01-01", end_date: "2026-11-30"}
