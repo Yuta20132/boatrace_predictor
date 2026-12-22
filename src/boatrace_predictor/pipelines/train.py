@@ -11,9 +11,11 @@ import polars as pl
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.config import Settings, load_yaml_config
+from boatrace_predictor.datasets.builder import count_evaluation_kinds
+from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 from boatrace_predictor.features.builder import build_features
-from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.pipelines.preflight import processed_dataset_train_failure, run_preflight
 from boatrace_predictor.training.artifacts import (
     git_commit,
@@ -69,8 +71,12 @@ def run_train(
     run_dir = run_directory(root, experiment_name, run)
     resolved_mode = dataset_as_of_mode(experiment, as_of_mode)
 
+    experiment["dataset"].update(
+        data_mode=data_mode_name(resolved_mode), as_of_mode=resolved_mode
+    )
     if dataset_dir is not None:
         entries = pl.read_parquet(dataset_dir / "entries.parquet")
+        check_processed_mode(entries, resolved_mode)
         failure = processed_dataset_train_failure(entries, experiment, as_of_mode=as_of_mode)
         if failure is not None:
             raise ValueError(failure)
@@ -78,7 +84,7 @@ def run_train(
         feature_columns = [c for c in features.columns if c != "race_id"]
         dtypes = {name: str(features.schema[name]) for name in feature_columns}
         exclusion_counts: dict[str, int] = {}
-        evaluation_counts: dict[str, int] = {}
+        evaluation_counts = count_evaluation_kinds(entries.unique(subset=["race_id"]))
         race_count = int(entries["race_id"].n_unique()) if entries.height else 0
     else:
         preflight = run_preflight(engine, config_path, as_of_mode=as_of_mode)
@@ -128,6 +134,7 @@ def run_train(
             "trained_at_utc": datetime.now(UTC).isoformat(),
             "seed": seed,
             "as_of_mode": resolved_mode,
+            "data_mode": data_mode_name(resolved_mode),
             "python": platform.python_version(),
             "race_count": race_count,
             "train_entry_rows": train_entries.height,

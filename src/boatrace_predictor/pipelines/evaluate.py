@@ -10,10 +10,12 @@ import polars as pl
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.config import Settings
+from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.evaluation.metrics import evaluate_races, group_metric_by_key
+from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 from boatrace_predictor.inference.predictor import TrifectaPredictor
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
-from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.training.artifacts import load_json, run_directory
 from boatrace_predictor.training.trainer import load_finish_order_models, select_split_frames
 
@@ -117,13 +119,17 @@ def run_evaluate(
     models = load_finish_order_models(run_dir / "models")
     predictor = TrifectaPredictor(models)
 
+    resolved = config_path or Path(f"configs/experiments/{experiment}.yaml")
     if dataset_dir is not None:
+        config = load_experiment_config(resolved) if config_path or resolved.exists() else {}
+        mode = dataset_as_of_mode(config, as_of_mode)
         entries = pl.read_parquet(dataset_dir / "entries.parquet")
+        check_processed_mode(entries, mode)
         races = pl.read_parquet(dataset_dir / "races.parquet")
         features = pl.read_parquet(dataset_dir / "features.parquet")
     else:
-        resolved = config_path or Path(f"configs/experiments/{experiment}.yaml")
         built = run_build_dataset(engine, resolved, as_of_mode=as_of_mode)
+        mode = built.as_of_mode
         entries = built.entries
         races = built.races
         features = built.features
@@ -160,7 +166,9 @@ def run_evaluate(
     metrics["split"] = split
     metrics["run_id"] = run_id
     metrics["experiment"] = experiment
-    metrics["as_of_mode"] = metadata.get("as_of_mode")
+    metrics["training_as_of_mode"] = metadata.get("as_of_mode")
+    metrics["as_of_mode"] = mode
+    metrics["data_mode"] = data_mode_name(mode)
     if split_races.height and "evaluation_kind" in split_races.columns:
         counts: dict[str, int] = {}
         for kind in split_races["evaluation_kind"].to_list():

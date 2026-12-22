@@ -20,6 +20,15 @@ from boatrace_predictor.repositories.race import RaceRepository
 app = typer.Typer(help="Boatrace trifecta prediction CLI.")
 
 
+def _mode_option():
+    return typer.Option(
+        None,
+        "--data-mode",
+        "--as-of-mode",
+        help="point_in_time (strict) or historical (exploratory, allows later bulk rows).",
+    )
+
+
 def _cli_engine() -> Engine:
     """Open the collector database read-only, or exit with a clear error."""
     try:
@@ -86,15 +95,7 @@ def dataset(
         "--output-dir",
         help="Directory for Parquet output. Defaults to DATA_DIR/processed/<experiment>.",
     ),
-    as_of_mode: str | None = typer.Option(
-        None,
-        "--as-of-mode",
-        help=(
-            "Point-in-time mode: strict (default) keeps available_at_utc <= "
-            "prediction_at_utc. exploratory builds from later bulk historical rows "
-            "and labels them separately from reconstructed pre-deadline rows."
-        ),
-    ),
+    as_of_mode: str | None = _mode_option(),
     start_date: str | None = typer.Option(
         None,
         "--start-date",
@@ -117,16 +118,19 @@ def dataset(
     target = output_dir
     parsed_start = date.fromisoformat(start_date) if start_date else None
     parsed_end = date.fromisoformat(end_date) if end_date else None
-    if target is None:
-        from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
-
-        experiment = load_experiment_config(config)
-        experiment_name = experiment["experiment"]["name"]
-        mode = dataset_as_of_mode(experiment, as_of_mode)
-        target = Path(settings.data_dir) / "processed" / experiment_name
-        if mode != "strict":
-            target = target / mode
     try:
+        if target is None:
+            from boatrace_predictor.experiment_config import (
+                dataset_as_of_mode,
+                load_experiment_config,
+            )
+
+            experiment = load_experiment_config(config)
+            experiment_name = experiment["experiment"]["name"]
+            mode = dataset_as_of_mode(experiment, as_of_mode)
+            target = Path(settings.data_dir) / "processed" / experiment_name
+            if mode != "strict":
+                target = target / mode
         result = run_build_dataset(
             engine,
             config,
@@ -155,21 +159,13 @@ def preflight(
         "--config",
         help="Experiment YAML path.",
     ),
-    as_of_mode: str | None = typer.Option(
-        None,
-        "--as-of-mode",
-        help=(
-            "Point-in-time mode. Default is strict. exploratory is an explicit "
-            "opt-in and stays labeled exploratory_bulk."
-        ),
-    ),
+    as_of_mode: str | None = _mode_option(),
 ) -> None:
     """Report missing tables, date windows, labels, and as-of conditions.
 
     Does not fit models. Exits 1 when the configured train window cannot train.
     """
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_preflight(engine, config, as_of_mode=as_of_mode)
     except ValueError as exc:
@@ -191,11 +187,7 @@ def train(
         "--artifact-dir",
         help="Root artifact directory. Defaults to ARTIFACT_DIR.",
     ),
-    as_of_mode: str | None = typer.Option(
-        None,
-        "--as-of-mode",
-        help="Point-in-time mode. Default is strict.",
-    ),
+    as_of_mode: str | None = _mode_option(),
     dataset_dir: Path | None = typer.Option(
         None,
         "--dataset-dir",
@@ -228,7 +220,7 @@ def evaluate(
     artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
     config: Path | None = typer.Option(None, "--config"),
     split: str = typer.Option("test", "--split", help="Split to score: validation or test."),
-    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+    as_of_mode: str | None = _mode_option(),
     dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
 ) -> None:
     """Score a saved run on labeled races from one split."""
@@ -262,11 +254,7 @@ def predict(
     race_number: int = typer.Option(..., "--race"),
     artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
     config: Path | None = typer.Option(None, "--config"),
-    as_of_mode: str | None = typer.Option(
-        None,
-        "--as-of-mode",
-        help="Default is strict. exploratory must be requested explicitly.",
-    ),
+    as_of_mode: str | None = _mode_option(),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
 ) -> None:
     """Predict 120 trifecta probabilities for one race without finish labels."""
@@ -304,7 +292,7 @@ def run(
     ),
     artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
     data_dir: Path | None = typer.Option(None, "--data-dir"),
-    as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
+    as_of_mode: str | None = _mode_option(),
 ) -> None:
     """Build a dataset, train, and evaluate under one run ID."""
     engine = _cli_engine()
@@ -339,11 +327,7 @@ def predict_job(
         "--config",
         help="Experiment YAML path.",
     ),
-    as_of_mode: str | None = typer.Option(
-        None,
-        "--as-of-mode",
-        help="Default is strict. exploratory must be requested explicitly.",
-    ),
+    as_of_mode: str | None = _mode_option(),
     output_dir: Path | None = typer.Option(None, "--output-dir"),
     timeout_seconds: float | None = typer.Option(None, "--timeout-seconds"),
     model_run: str | None = typer.Option(None, "--model-run"),

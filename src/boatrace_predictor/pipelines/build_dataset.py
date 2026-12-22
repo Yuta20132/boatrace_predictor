@@ -11,6 +11,7 @@ import polars as pl
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.datasets.builder import build_race_dataset
+from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.datasets.splitter import assign_splits, attach_split_to_entries
 from boatrace_predictor.datasets.validator import validate_dataset
 from boatrace_predictor.experiment_config import (
@@ -32,6 +33,12 @@ class DatasetPipelineResult:
     evaluation_counts: dict[str, int]
     as_of_mode: str
     output_dir: Path | None
+
+
+def check_processed_mode(entries: pl.DataFrame, mode: str) -> None:
+    if entries.height and "as_of_mode" in entries.columns:
+        if set(entries["as_of_mode"].unique()) != {mode}:
+            raise ValueError(f"Processed dataset does not match --data-mode {data_mode_name(mode)}")
 
 
 def run_build_dataset(
@@ -92,6 +99,7 @@ def run_build_dataset(
             "end_date": end_date.isoformat(),
             "include_labels": include_labels,
             "as_of_mode": mode,
+            "data_mode": data_mode_name(mode),
             "race_count": races.height,
             "entry_count": entries.height,
             "exclusion_counts": built.exclusion_counts,

@@ -1,14 +1,19 @@
 """Preflight and empty-window training failures on fixtures. Not real-data accuracy."""
 
+import json
 from datetime import datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 import yaml
 from sqlalchemy import create_engine, text
 from typer.testing import CliRunner
 
 from boatrace_predictor.cli import app
+from boatrace_predictor.experiment_config import dataset_as_of_mode
+from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.preflight import run_preflight
 from boatrace_predictor.pipelines.train import run_train
 from tests.fixtures.sample_tables import (
@@ -167,7 +172,7 @@ def test_train_empty_database_fails_with_preflight_reason(tmp_path: Path) -> Non
 def test_preflight_cli_exits_nonzero_when_train_window_is_empty(monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, empty_collector_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     result = runner.invoke(app, ["preflight", "--config", str(CONFIG)])
     assert result.exit_code == 1, result.stdout
     assert "ready_to_train=false" in result.stdout
@@ -177,8 +182,63 @@ def test_preflight_cli_exits_nonzero_when_train_window_is_empty(monkeypatch) -> 
 def test_preflight_cli_succeeds_on_trainable_fixture(monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, trainable_split_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     result = runner.invoke(app, ["preflight", "--config", str(CONFIG)])
     assert result.exit_code == 0, result.stdout
     assert "ready_to_train=true" in result.stdout
     assert "labeled_trainable=18" in result.stdout
+
+
+def test_historical_cli_trains_bulk_and_saves_effective_mode(tmp_path: Path, monkeypatch) -> None:
+    engine = create_engine("sqlite:///:memory:", future=True)
+    write_tables_to_sqlite(engine, _late_bulk_tables())
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
+    config = _write_fast_configs(tmp_path)
+    args = ["--config", str(config), "--data-mode", "historical"]
+    result = runner.invoke(app, ["preflight", *args])
+    assert result.exit_code == 0, result.output
+    assert "exploratory_bulk=18" in result.output
+    result = runner.invoke(app, ["train", *args, "--artifact-dir", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    run = next(tmp_path.rglob("metadata.json")).parent
+    metadata = json.loads((run / "metadata.json").read_text())
+    assert metadata["train_entry_rows"] == 18 * 6
+    assert metadata["data_mode"] == "historical"
+    assert metadata["as_of_mode"] == "exploratory"
+    assert (run / "models/third_place.txt").exists()
+    saved = yaml.safe_load((run / "config.yaml").read_text())
+    assert saved["dataset"]["data_mode"] == "historical"
+    assert dataset_as_of_mode(saved) == "exploratory"
+    evaluated = run_evaluate(
+        engine,
+        metadata["experiment"],
+        metadata["run_id"],
+        config_path=config,
+        artifact_dir=tmp_path,
+        split="validation",
+        as_of_mode="historical",
+    )
+    assert evaluated.metrics["data_mode"] == "historical"
+    assert evaluated.metrics["evaluation_counts"] == {"exploratory_bulk": evaluated.race_count}
+
+
+def test_historical_yaml_and_point_in_time_override(tmp_path: Path) -> None:
+    engine = create_engine("sqlite:///:memory:", future=True)
+    write_tables_to_sqlite(engine, _late_bulk_tables())
+    path = _write_fast_configs(tmp_path)
+    config = yaml.safe_load(path.read_text())
+    config["dataset"]["data_mode"] = "historical"
+    path.write_text(yaml.safe_dump(config))
+    assert run_preflight(engine, path).ready_to_train
+    assert not run_preflight(engine, path, as_of_mode="point_in_time").ready_to_train
+    run_build_dataset(engine, path, output_dir=tmp_path)
+    with pytest.raises(ValueError, match="does not match"):
+        run_train(engine, path, dataset_dir=tmp_path, as_of_mode="point_in_time")
+
+
+def test_mode_compatibility_and_errors() -> None:
+    assert dataset_as_of_mode({"dataset": {"as_of_mode": "exploratory"}}) == "exploratory"
+    with pytest.raises(ValueError, match="Conflicting"):
+        dataset_as_of_mode({"dataset": {"as_of_mode": "strict", "data_mode": "historical"}})
+    with pytest.raises(ValueError, match="Unsupported"):
+        dataset_as_of_mode({"dataset": {"data_mode": "history"}})

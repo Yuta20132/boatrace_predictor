@@ -27,7 +27,13 @@ def parse_period(period: dict[str, Any]) -> tuple[date, date]:
 def dataset_as_of_mode(config: dict[str, Any], override: str | None = None) -> str:
     if override is not None:
         return normalize_as_of_mode(override)
-    return normalize_as_of_mode(config.get("dataset", {}).get("as_of_mode"))
+    dataset = config.get("dataset", {})
+    if "data_mode" not in dataset:
+        return normalize_as_of_mode(dataset.get("as_of_mode"))
+    mode = normalize_as_of_mode(dataset["data_mode"])
+    if "as_of_mode" in dataset and normalize_as_of_mode(dataset["as_of_mode"]) != mode:
+        raise ValueError("Conflicting dataset.data_mode and dataset.as_of_mode")
+    return mode
 
 
 def dataset_date_bounds(

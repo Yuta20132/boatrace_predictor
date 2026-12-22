@@ -50,7 +50,6 @@ def run_predict(
     run_dir = run_directory(root, experiment, run_id)
     if not (run_dir / "models").exists():
         raise FileNotFoundError(f"saved models not found for run {run_id}")
-    metadata = load_json(run_dir / "metadata.json")
     schema = load_json(run_dir / "features.json")
     feature_columns = list(schema["feature_columns"])
     models = load_finish_order_models(run_dir / "models")
@@ -59,9 +58,8 @@ def run_predict(
 
     resolved = config_path or Path(f"configs/experiments/{experiment}.yaml")
     config = load_experiment_config(resolved)
-    mode = normalize_as_of_mode(
-        as_of_mode or metadata.get("as_of_mode") or config["dataset"].get("as_of_mode")
-    )
+    # Historical training alone must never enable late observations for inference.
+    mode = normalize_as_of_mode(as_of_mode)
     tables = SnapshotRepository(engine).fetch_dataset_tables(
         stadium_numbers=[stadium],
         start_date=race_date,
