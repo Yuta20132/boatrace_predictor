@@ -14,7 +14,11 @@ from boatrace_predictor.config import Settings, load_yaml_config
 from boatrace_predictor.datasets.builder import count_evaluation_kinds
 from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
-from boatrace_predictor.features.schema import RACER_HISTORY_COLUMNS, selected_feature_columns
+from boatrace_predictor.features.schema import (
+    COURSE_COLUMNS,
+    RACER_HISTORY_COLUMNS,
+    selected_feature_columns,
+)
 from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.pipelines.preflight import processed_dataset_train_failure, run_preflight
 from boatrace_predictor.training.artifacts import (
@@ -106,11 +110,13 @@ def run_train(
     if train_entries.filter(pl.col("is_trainable")).height == 0:
         raise ValueError("no trainable labeled rows")
 
-    if experiment["features"].get("racer_history"):
+    for group, columns in (("racer_history", RACER_HISTORY_COLUMNS), ("course", COURSE_COLUMNS)):
+        if not experiment["features"].get(group):
+            continue
         eligible = train_entries.filter(pl.col("is_trainable")).select("race_id").unique()
-        history = train_features.join(eligible, on="race_id", how="semi")[RACER_HISTORY_COLUMNS[0]]
+        history = train_features.join(eligible, on="race_id", how="semi")[columns[0]]
         if history.null_count() == len(history):
-            raise ValueError("racer_history has no usable prior results in the training split")
+            raise ValueError(f"{group} has no usable prior results in the training split")
 
     run_dir.mkdir(parents=True, exist_ok=True)
 

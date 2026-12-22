@@ -3,6 +3,7 @@
 from datetime import date
 
 import polars as pl
+from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 from boatrace_predictor.repositories.frames import fetch_frame
@@ -17,13 +18,16 @@ def with_prior_history(
 ) -> dict[str, pl.DataFrame]:
     if engine is None or start <= history_start or not stadiums:
         return tables
+    columns = {col["name"] for col in inspect(engine).get_columns("entry_results")}
+    course = "er.actual_course" if "actual_course" in columns else "NULL"
     rows = fetch_frame(
         engine,
-        """
+        f"""
         SELECT r.id, r.race_date, r.stadium_number, r.race_number,
                p.entry_number, p.racer_number, p.fetch_id AS program_id,
                pf.available_at_utc AS program_at, rr.fetch_id AS result_id,
-               rf.available_at_utc AS result_at, rr.result_status, er.place_code
+               rf.available_at_utc AS result_at, rr.result_status, er.place_code,
+               {course} AS actual_course
         FROM races r
         JOIN entry_programs p ON p.race_id = r.id
         JOIN source_fetches pf ON pf.id = p.fetch_id
@@ -47,6 +51,7 @@ def with_prior_history(
             "result_at": pl.Datetime,
             "result_status": pl.String,
             "place_code": pl.Int64,
+            "actual_course": pl.Int64,
         },
         {"stadiums": stadiums, "history_start": history_start, "start": start},
         expanding=("stadiums",),
@@ -60,7 +65,7 @@ def with_prior_history(
         ),
         "race_results": rows.select("result_status", race_id="id", fetch_id="result_id"),
         "entry_results": rows.select(
-            "entry_number", "place_code", race_id="id", fetch_id="result_id"
+            "entry_number", "place_code", "actual_course", race_id="id", fetch_id="result_id"
         ),
         "source_fetches": pl.concat(
             [

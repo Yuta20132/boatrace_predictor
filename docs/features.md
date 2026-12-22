@@ -21,6 +21,12 @@ Strict mode selects program and result versions available at prediction time. Hi
 
 To reuse an existing fully bulk v001 dataset, run `uv run python scripts/compare_v002.py data/processed/v001_baseline/<dataset-id>`. This preserves v001 features and splits, then trains v002 and scores validation and test separately.
 
+## v003_course
+
+This experiment adds only `course_win_rate` and `course_top2_rate` to v001. It matches the current exhibition course to the racer's earlier actual courses at the same stadium. It counts finishes 1–6 from the training start. Missing exhibition courses or empty histories yield null. Strict mode uses results available by the cutoff. Historical evaluation excludes the entire target day.
+
+To reuse v001, export `scripts/v003_courses.sql` as TSV with headers from a read-only session. Run `uv run python scripts/compare_v002.py data/processed/v001_baseline/<dataset-id> --courses <results.tsv>`. The script checks racer identities and placings against v001 before fitting.
+
 ## Null handling
 
 Missing previews stay null. Exhibition-only columns are not filled from results. Result-phase weather is dropped before the as-of join; only `phase=preview` is used.

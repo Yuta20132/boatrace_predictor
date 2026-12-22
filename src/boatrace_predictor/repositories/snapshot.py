@@ -319,10 +319,9 @@ class SnapshotRepository:
             if inspector.has_table("entry_results")
             else set()
         )
-        actual_select = (
-            "actual_course, actual_st"
-            if {"actual_course", "actual_st"} <= entry_result_columns
-            else "NULL AS actual_course, NULL AS actual_st"
+        actual_select = ", ".join(
+            name if name in entry_result_columns else f"NULL AS {name}"
+            for name in ("actual_course", "actual_st")
         )
         entry_results = by_race(
             f"""

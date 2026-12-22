@@ -14,6 +14,7 @@ from boatrace_predictor.datasets.builder import build_race_dataset
 from boatrace_predictor.datasets.modes import normalize_as_of_mode
 from boatrace_predictor.experiment_config import load_experiment_config, parse_period
 from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.features.registry import uses_racer_history
 from boatrace_predictor.inference.clock import Clock, naive_utc, utc_now
 from boatrace_predictor.inference.fetch_ids import collect_race_fetch_ids
 from boatrace_predictor.inference.predictor import TrifectaPredictor
@@ -237,7 +238,7 @@ def run_predict_job(
         prediction_minutes_before_deadline=minutes,
         include_labels=False,
         as_of_mode=mode,
-        racer_history=config["features"].get("racer_history", False),
+        racer_history=uses_racer_history(config["features"]),
     )
     race_rows = built.races.filter(pl.col("race_id") == race_id)
     if race_rows.height == 0:
@@ -281,7 +282,7 @@ def run_predict_job(
             missed_deadline=missed_deadline,
         )
 
-    if flags.get("racer_history") and tables is None:
+    if uses_racer_history(flags) and tables is None:
         loaded_tables = with_prior_history(
             engine, loaded_tables, race_date, parse_period(config["dataset"]["train"])[0], [stadium]
         )
