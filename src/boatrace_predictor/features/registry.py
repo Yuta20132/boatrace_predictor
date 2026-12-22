@@ -44,3 +44,7 @@ def resolve_feature_flags(flags: dict[str, bool]) -> dict[str, bool]:
             "enabled feature flags have no module yet: " + ", ".join(enabled_unimplemented)
         )
     return {name: bool(value) for name, value in flags.items()}
+
+
+def uses_racer_history(flags: dict[str, bool]) -> bool:
+    return flags.get("racer_history", False) or flags.get("course", False)

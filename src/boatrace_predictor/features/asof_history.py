@@ -28,12 +28,14 @@ def _races(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
 def bulk_finishes(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
     programs = _versions(tables, "entry_programs").unique(SLOT, keep="last")
     results = _versions(tables, "race_results").unique("race_id", keep="last")
+    places = tables["entry_results"]
+    optional = ["actual_course"] if "actual_course" in places.columns else []
     return (
         _races(tables)
         .join(programs.select(*SLOT, "racer_number"), on="race_id")
         .join(results.select("race_id", "fetch_id", "result_status"), on="race_id")
         .join(
-            tables["entry_results"].select(*SLOT, "fetch_id", finish_place="place_code"),
+            places.select(*SLOT, "fetch_id", *optional, finish_place="place_code"),
             on=[*SLOT, "fetch_id"],
         )
     )

@@ -25,6 +25,7 @@ from boatrace_predictor.experiment_config import (
     load_experiment_config,
     parse_period,
 )
+from boatrace_predictor.features.registry import uses_racer_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 
 REQUIRED_TABLES = (
@@ -423,7 +424,7 @@ def run_preflight(
             stadium_numbers=stadium_numbers,
             prediction_minutes_before_deadline=minutes,
             as_of_mode=candidate,
-            racer_history=config["features"].get("racer_history", False),
+            racer_history=uses_racer_history(config["features"]),
             periods=periods,
         )
 

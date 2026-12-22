@@ -14,6 +14,7 @@ from boatrace_predictor.datasets.builder import build_race_dataset
 from boatrace_predictor.datasets.modes import normalize_as_of_mode
 from boatrace_predictor.experiment_config import load_experiment_config, parse_period
 from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.features.registry import uses_racer_history
 from boatrace_predictor.inference.predictor import TrifectaPredictor
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
 from boatrace_predictor.repositories.history import with_prior_history
@@ -74,7 +75,7 @@ def run_predict(
         ),
         include_labels=False,
         as_of_mode=mode,
-        racer_history=config["features"].get("racer_history", False),
+        racer_history=uses_racer_history(config["features"]),
     )
     races = built.races.filter(pl.col("race_number") == race_number)
     if races.height == 0:
@@ -85,7 +86,7 @@ def run_predict(
     race_id = int(race["race_id"])
     entries = built.entries.filter(pl.col("race_id") == race_id)
     flags = {name: bool(value) for name, value in config["features"].items()}
-    if flags.get("racer_history"):
+    if uses_racer_history(flags):
         tables = with_prior_history(
             engine, tables, race_date, parse_period(config["dataset"]["train"])[0], [stadium]
         )
