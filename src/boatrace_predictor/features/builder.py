@@ -14,6 +14,7 @@ from boatrace_predictor.features.exhibition import add_exhibition_features
 from boatrace_predictor.features.interaction import add_interaction_features
 from boatrace_predictor.features.meeting import add_meeting_features
 from boatrace_predictor.features.motor import add_motor_features
+from boatrace_predictor.features.motor_history import add_motor_history_features
 from boatrace_predictor.features.original_exhibition import add_original_exhibition_features
 from boatrace_predictor.features.racer import add_racer_features
 from boatrace_predictor.features.racer_history import add_racer_history_features
@@ -78,6 +79,8 @@ def build_features(
         work = add_relative_features(work)
     if feature_flags.get("racer_history", False):
         work = add_racer_history_features(work, tables)
+    if feature_flags.get("motor_history", False):
+        work = add_motor_history_features(work, tables)
     if feature_flags.get("course", False):
         work = add_course_features(work, tables)
     if feature_flags.get("original_exhibition", False):

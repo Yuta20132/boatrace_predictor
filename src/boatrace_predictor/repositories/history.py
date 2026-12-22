@@ -25,6 +25,7 @@ def with_prior_history(
         f"""
         SELECT r.id, r.race_date, r.stadium_number, r.race_number,
                p.entry_number, p.racer_number, p.fetch_id AS program_id,
+               p.motor_id, p.motor_number, p.national_top_2_percent,
                pf.available_at_utc AS program_at, rr.fetch_id AS result_id,
                rf.available_at_utc AS result_at, rr.result_status, er.place_code,
                {course} AS actual_course
@@ -45,6 +46,9 @@ def with_prior_history(
             "race_number": pl.Int64,
             "entry_number": pl.Int64,
             "racer_number": pl.Int64,
+            "motor_id": pl.Int64,
+            "motor_number": pl.Int64,
+            "national_top_2_percent": pl.Float64,
             "program_id": pl.Int64,
             "program_at": pl.Datetime,
             "result_id": pl.Int64,
@@ -61,7 +65,13 @@ def with_prior_history(
     prior = {
         "races": rows.select("id", "race_date", "stadium_number", "race_number"),
         "entry_programs": rows.select(
-            "entry_number", "racer_number", race_id="id", fetch_id="program_id"
+            "entry_number",
+            "racer_number",
+            "motor_id",
+            "motor_number",
+            "national_top_2_percent",
+            race_id="id",
+            fetch_id="program_id",
         ),
         "race_results": rows.select("result_status", race_id="id", fetch_id="result_id"),
         "entry_results": rows.select(

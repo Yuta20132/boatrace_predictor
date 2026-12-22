@@ -25,7 +25,7 @@ from boatrace_predictor.experiment_config import (
     load_experiment_config,
     parse_period,
 )
-from boatrace_predictor.features.registry import uses_racer_history
+from boatrace_predictor.features.registry import uses_result_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 
 REQUIRED_TABLES = (
@@ -246,7 +246,7 @@ def _assemble_mode(
     stadium_numbers: list[int],
     prediction_minutes_before_deadline: int,
     as_of_mode: str,
-    racer_history: bool,
+    result_history: bool,
     periods: dict[str, tuple[date, date]],
 ) -> tuple[pl.DataFrame, dict[str, int], dict[str, int]]:
     built = build_race_dataset(
@@ -254,7 +254,7 @@ def _assemble_mode(
         stadium_numbers=stadium_numbers,
         prediction_minutes_before_deadline=prediction_minutes_before_deadline,
         include_labels=True,
-        racer_history=racer_history,
+        result_history=result_history,
         as_of_mode=as_of_mode,
     )
     races = assign_splits(
@@ -424,7 +424,7 @@ def run_preflight(
             stadium_numbers=stadium_numbers,
             prediction_minutes_before_deadline=minutes,
             as_of_mode=candidate,
-            racer_history=uses_racer_history(config["features"]),
+            result_history=uses_result_history(config["features"]),
             periods=periods,
         )
 

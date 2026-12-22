@@ -7,6 +7,7 @@ IMPLEMENTED_FLAGS = frozenset(
         "basic",
         "racer",
         "motor",
+        "motor_history",
         "boat",
         "exhibition",
         "weather",
@@ -46,5 +47,5 @@ def resolve_feature_flags(flags: dict[str, bool]) -> dict[str, bool]:
     return {name: bool(value) for name, value in flags.items()}
 
 
-def uses_racer_history(flags: dict[str, bool]) -> bool:
-    return flags.get("racer_history", False) or flags.get("course", False)
+def uses_result_history(flags: dict[str, bool]) -> bool:
+    return any(flags.get(group, False) for group in ("racer_history", "course", "motor_history"))

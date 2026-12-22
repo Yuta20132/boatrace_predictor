@@ -16,6 +16,7 @@ from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 from boatrace_predictor.features.schema import (
     COURSE_COLUMNS,
+    MOTOR_HISTORY_COLUMNS,
     RACER_HISTORY_COLUMNS,
     selected_feature_columns,
 )
@@ -75,9 +76,7 @@ def run_train(
     run_dir = run_directory(root, experiment_name, run)
     resolved_mode = dataset_as_of_mode(experiment, as_of_mode)
 
-    experiment["dataset"].update(
-        data_mode=data_mode_name(resolved_mode), as_of_mode=resolved_mode
-    )
+    experiment["dataset"].update(data_mode=data_mode_name(resolved_mode), as_of_mode=resolved_mode)
     if dataset_dir is not None:
         entries = pl.read_parquet(dataset_dir / "entries.parquet")
         check_processed_mode(entries, resolved_mode)
@@ -110,7 +109,11 @@ def run_train(
     if train_entries.filter(pl.col("is_trainable")).height == 0:
         raise ValueError("no trainable labeled rows")
 
-    for group, columns in (("racer_history", RACER_HISTORY_COLUMNS), ("course", COURSE_COLUMNS)):
+    for group, columns in (
+        ("racer_history", RACER_HISTORY_COLUMNS),
+        ("course", COURSE_COLUMNS),
+        ("motor_history", MOTOR_HISTORY_COLUMNS),
+    ):
         if not experiment["features"].get(group):
             continue
         eligible = train_entries.filter(pl.col("is_trainable")).select("race_id").unique()

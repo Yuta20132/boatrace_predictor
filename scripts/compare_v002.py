@@ -1,4 +1,4 @@
-"""Rebuild v002 or v003 from a labeled historical v001 dataset without a database."""
+"""Rebuild v002, v003 or v004 from a labeled historical v001 dataset without a database."""
 
 import argparse
 import json
@@ -10,8 +10,13 @@ from sqlalchemy import create_engine
 
 from boatrace_predictor.datasets.loader import load_processed_dataset
 from boatrace_predictor.features.course import previous_day_course
+from boatrace_predictor.features.motor_history import previous_day_motor
 from boatrace_predictor.features.racer_history import previous_day_history
-from boatrace_predictor.features.schema import COURSE_COLUMNS, RACER_HISTORY_COLUMNS
+from boatrace_predictor.features.schema import (
+    COURSE_COLUMNS,
+    MOTOR_HISTORY_COLUMNS,
+    RACER_HISTORY_COLUMNS,
+)
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.training.artifacts import new_run_id
@@ -32,14 +37,20 @@ def verified_finishes(entries: pl.DataFrame, path: Path) -> pl.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
-    parser.add_argument("--courses", type=Path, help="Use a matching course TSV for v003")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--motor", action="store_true", help="Use Omura fleet dates for v004")
+    variants.add_argument("--courses", type=Path, help="Use a matching course TSV for v003")
     args = parser.parse_args()
     source = load_processed_dataset(args.dataset)
     if source.exclusions.get("experiment") != "v001_baseline" or set(
         source.entries["evaluation_kind"].unique()
     ) != {"exploratory_bulk"}:
         raise ValueError("expected a bulk v001 baseline dataset")
-    if args.courses:
+    if args.motor:
+        experiment = "v004_motor"
+        columns = MOTOR_HISTORY_COLUMNS
+        history = previous_day_motor(source.entries, source.entries)
+    elif args.courses:
         experiment = "v003_course"
         columns = COURSE_COLUMNS
         history = previous_day_course(

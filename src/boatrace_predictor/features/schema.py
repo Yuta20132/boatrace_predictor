@@ -23,6 +23,7 @@ RACER_COLUMNS = [
     "local_top_3_percent",
 ]
 
+MOTOR_HISTORY_COLUMNS = ["motor_top2_rate_20", "motor_adjusted_top2_20"]
 MOTOR_COLUMNS = ["motor_top_2_percent", "motor_top_3_percent"]
 BOAT_COLUMNS = ["boat_top_2_percent", "boat_top_3_percent"]
 EXHIBITION_COLUMNS = ["exhibition_course", "exhibition_st", "exhibition_time_sec"]
@@ -119,6 +120,8 @@ def selected_feature_columns(flags: dict[str, bool]) -> list[str]:
         columns.extend(relative_column_names())
     if flags.get("racer_history", False):
         columns.extend(RACER_HISTORY_COLUMNS)
+    if flags.get("motor_history", False):
+        columns.extend(MOTOR_HISTORY_COLUMNS)
     if flags.get("course", False):
         columns.extend(COURSE_COLUMNS)
     if flags.get("original_exhibition", False):
