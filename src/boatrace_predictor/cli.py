@@ -4,9 +4,10 @@ from datetime import date
 from pathlib import Path
 
 import typer
+from sqlalchemy.engine import Engine
 
 from boatrace_predictor.config import Settings
-from boatrace_predictor.database import create_readonly_engine
+from boatrace_predictor.database import DatabaseConnectionError, open_readonly_engine
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.predict import run_predict
@@ -19,11 +20,19 @@ from boatrace_predictor.repositories.race import RaceRepository
 app = typer.Typer(help="Boatrace trifecta prediction CLI.")
 
 
+def _cli_engine() -> Engine:
+    """Open the collector database read-only, or exit with a clear error."""
+    try:
+        return open_readonly_engine(Settings())
+    except DatabaseConnectionError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+
+
 @app.command("db-check")
 def db_check() -> None:
     """Verify read-only connection to the shared MySQL database."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     repo = RaceRepository(engine)
     info = repo.check_connection()
     typer.echo(
@@ -43,8 +52,7 @@ def fetch_day(
     ),
 ) -> None:
     """Fetch one day of races for a stadium using read-only queries."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     repo = RaceRepository(engine)
 
     target_date: date | None
@@ -105,7 +113,7 @@ def dataset(
 ) -> None:
     """Build a point-in-time dataset with read-only queries."""
     settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     target = output_dir
     parsed_start = date.fromisoformat(start_date) if start_date else None
     parsed_end = date.fromisoformat(end_date) if end_date else None
@@ -195,8 +203,7 @@ def train(
     ),
 ) -> None:
     """Train finish-order models on the train split and write a run ID."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_train(
             engine,
@@ -225,8 +232,7 @@ def evaluate(
     dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
 ) -> None:
     """Score a saved run on labeled races from one split."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_evaluate(
             engine,
@@ -264,8 +270,7 @@ def predict(
     output_dir: Path | None = typer.Option(None, "--output-dir"),
 ) -> None:
     """Predict 120 trifecta probabilities for one race without finish labels."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_predict(
             engine,
@@ -302,8 +307,7 @@ def run(
     as_of_mode: str | None = typer.Option(None, "--as-of-mode"),
 ) -> None:
     """Build a dataset, train, and evaluate under one run ID."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_experiment(
             engine,
@@ -345,8 +349,7 @@ def predict_job(
     model_run: str | None = typer.Option(None, "--model-run"),
 ) -> None:
     """Run the predict-job skeleton for one race and record provenance."""
-    settings = Settings()
-    engine = create_readonly_engine(settings)
+    engine = _cli_engine()
     try:
         result = run_predict_job(
             stadium=stadium,

@@ -186,6 +186,44 @@ docker compose run --rm predictor train --config "$CONFIG" --as-of-mode explorat
 docker compose run --rm --entrypoint python predictor -m pytest
 ```
 
+接続できないときは、読み取り専用セッションを開けずに終了します。パスワードはエラーに出しません。
+
+### ミニPCの2025年データを読み取り専用で使う
+
+ミニPCの MySQL スキーマ `boatrace` は、そのマシンの `127.0.0.1:3306` だけで待ち受けます。予測側は収集テーブルを更新しません。YAML の学習・検証・テスト期間は変えません。設計上の検証年は 2025 のままです。
+
+予測プロセスが `shared-mysql` と同じ Docker ネットワークにいる場合は、これまでどおり `DB_HOST=shared-mysql` です。別のマシンから読むときは、先に SSH のローカルフォワードを張り、ホスト上の CLI を使います。Compose の外部ネットワークはミニPC上の `shared-mysql` 向けです。
+
+```bash
+ssh -N -L 13306:127.0.0.1:3306 home-server
+```
+
+ローカルの `.env` だけに接続先を書きます。パスワードはコマンド、README、Git に書きません。
+
+```dotenv
+DB_HOST=127.0.0.1
+DB_PORT=13306
+DB_NAME=boatrace
+DB_USER=boatrace_predictor
+DB_PASSWORD=
+```
+
+```bash
+CONFIG=configs/experiments/v001_baseline.yaml
+uv run boatrace-predictor db-check
+uv run boatrace-predictor dataset --config "$CONFIG" \
+  --as-of-mode exploratory --start-date 2025-01-01 --end-date 2025-12-31
+```
+
+2025 の取得はレース後の一括取得なので、この確認は探索用です。`--as-of-mode exploratory` の行は `exploratory_bulk` であり、締切前を再現した評価ではありません。保存済みの実行IDがあるときだけ、検証分割を探索モードで採点できます。
+
+```bash
+uv run boatrace-predictor evaluate --experiment v001_baseline --run-id "$RUN_ID" \
+  --split validation --as-of-mode exploratory --config "$CONFIG"
+```
+
+このスキーマに 2022-2024 の学習行は無いので、`v001_baseline` の `train` は学習可能な行が無く止まります。2025 だけでは設計どおりの学習はできません。フィクスチャのテストはライブ DB を使いません。
+
 ### 設計書の実行例（実装予定）
 
 設計書が示す学習・評価・推論の流れです。合成データまたは組み立て済みデータセットで配線を確認できます。実データの精度とライブ推論は履歴行と締切前データが揃うまで判断しません。`backtest` は後続です。

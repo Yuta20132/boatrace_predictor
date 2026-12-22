@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     db_name: str = "boatrace"
     db_user: str = "boatrace_predictor"
     db_password: str = ""
+    db_connect_timeout: int = 5
     data_dir: Path = Path("/app/data")
     artifact_dir: Path = Path("/app/artifacts")
     log_level: str = "INFO"

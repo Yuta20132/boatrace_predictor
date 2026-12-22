@@ -36,7 +36,7 @@ def test_dataset_cli_help_lists_date_range() -> None:
 def test_dataset_cli_builds_fixture_window(tmp_path: Path, monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, sample_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     output_dir = tmp_path / "cli-dataset"
     result = runner.invoke(
         app,
@@ -60,7 +60,7 @@ def test_dataset_cli_builds_fixture_window(tmp_path: Path, monkeypatch) -> None:
 def test_dataset_cli_empty_tables_return_zero_races(tmp_path: Path, monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
     write_tables_to_sqlite(engine, empty_collector_tables())
-    monkeypatch.setattr("boatrace_predictor.cli.create_readonly_engine", lambda _settings: engine)
+    monkeypatch.setattr("boatrace_predictor.cli.open_readonly_engine", lambda _settings: engine)
     result = runner.invoke(
         app,
         ["dataset", "--config", str(CONFIG), "--output-dir", str(tmp_path / "empty-cli")],
