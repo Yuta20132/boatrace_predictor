@@ -21,6 +21,7 @@ from boatrace_predictor.experiment_config import (
     parse_period,
 )
 from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 
 
@@ -65,6 +66,7 @@ def run_build_dataset(
         prediction_minutes_before_deadline=int(dataset_cfg["prediction_minutes_before_deadline"]),
         include_labels=include_labels,
         as_of_mode=mode,
+        racer_history=config["features"].get("racer_history", False),
     )
     train = parse_period(dataset_cfg["train"])
     validation = parse_period(dataset_cfg["validation"])
@@ -83,6 +85,10 @@ def run_build_dataset(
     )
     validate_dataset(entries, races)
     feature_flags = {name: bool(value) for name, value in config["features"].items()}
+    if feature_flags.get("racer_history"):
+        tables = with_prior_history(
+            engine, tables, start_date, train[0], dataset_cfg["stadium_numbers"]
+        )
     features = build_features(entries, feature_flags, tables=tables).frame
 
     written_dir = None

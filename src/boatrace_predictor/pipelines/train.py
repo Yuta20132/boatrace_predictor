@@ -14,7 +14,7 @@ from boatrace_predictor.config import Settings, load_yaml_config
 from boatrace_predictor.datasets.builder import count_evaluation_kinds
 from boatrace_predictor.datasets.modes import data_mode_name
 from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
-from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.features.schema import RACER_HISTORY_COLUMNS, selected_feature_columns
 from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.pipelines.preflight import processed_dataset_train_failure, run_preflight
 from boatrace_predictor.training.artifacts import (
@@ -81,8 +81,6 @@ def run_train(
         if failure is not None:
             raise ValueError(failure)
         features = pl.read_parquet(dataset_dir / "features.parquet")
-        feature_columns = [c for c in features.columns if c != "race_id"]
-        dtypes = {name: str(features.schema[name]) for name in feature_columns}
         exclusion_counts: dict[str, int] = {}
         evaluation_counts = count_evaluation_kinds(entries.unique(subset=["race_id"]))
         race_count = int(entries["race_id"].n_unique()) if entries.height else 0
@@ -92,23 +90,27 @@ def run_train(
             raise ValueError(preflight.failure_reason())
         built = run_build_dataset(engine, config_path, as_of_mode=as_of_mode)
         entries = built.entries
-        feature_result = build_features(
-            entries,
-            {name: bool(value) for name, value in experiment["features"].items()},
-        )
-        features = feature_result.frame
-        feature_columns = feature_result.feature_columns
-        dtypes = feature_result.dtypes
+        features = built.features
         exclusion_counts = built.exclusion_counts
         evaluation_counts = built.evaluation_counts
         race_count = built.races.height
 
+    feature_columns = [c for c in features.columns if c != "race_id"]
+    if feature_columns != selected_feature_columns(experiment["features"]):
+        raise ValueError("dataset feature columns do not match experiment")
+    dtypes = {name: str(features.schema[name]) for name in feature_columns}
     train_entries, train_features = select_split_frames(entries, features, "train")
     validation_entries, validation_features = select_split_frames(entries, features, "validation")
     if train_entries.height == 0 or "is_trainable" not in train_entries.columns:
         raise ValueError("no trainable labeled rows")
     if train_entries.filter(pl.col("is_trainable")).height == 0:
         raise ValueError("no trainable labeled rows")
+
+    if experiment["features"].get("racer_history"):
+        eligible = train_entries.filter(pl.col("is_trainable")).select("race_id").unique()
+        history = train_features.join(eligible, on="race_id", how="semi")[RACER_HISTORY_COLUMNS[0]]
+        if history.null_count() == len(history):
+            raise ValueError("racer_history has no usable prior results in the training split")
 
     run_dir.mkdir(parents=True, exist_ok=True)
 

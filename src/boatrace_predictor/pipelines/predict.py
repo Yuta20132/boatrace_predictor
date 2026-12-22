@@ -12,10 +12,11 @@ from sqlalchemy.engine import Engine
 from boatrace_predictor.config import Settings
 from boatrace_predictor.datasets.builder import build_race_dataset
 from boatrace_predictor.datasets.modes import normalize_as_of_mode
-from boatrace_predictor.experiment_config import load_experiment_config
+from boatrace_predictor.experiment_config import load_experiment_config, parse_period
 from boatrace_predictor.features.builder import build_features
 from boatrace_predictor.inference.predictor import TrifectaPredictor
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
+from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 from boatrace_predictor.training.artifacts import load_json, run_directory
 from boatrace_predictor.training.trainer import load_finish_order_models
@@ -73,19 +74,22 @@ def run_predict(
         ),
         include_labels=False,
         as_of_mode=mode,
+        racer_history=config["features"].get("racer_history", False),
     )
     races = built.races.filter(pl.col("race_number") == race_number)
     if races.height == 0:
-        raise ValueError(
-            f"race not found stadium={stadium} date={race_date} race={race_number}"
-        )
+        raise ValueError(f"race not found stadium={stadium} date={race_date} race={race_number}")
     race = races.row(0, named=True)
     if not bool(race["is_predictable"]):
         raise ValueError(f"race is not predictable: {race.get('exclusion_reason')}")
     race_id = int(race["race_id"])
     entries = built.entries.filter(pl.col("race_id") == race_id)
     flags = {name: bool(value) for name, value in config["features"].items()}
-    features = build_features(entries, flags)
+    if flags.get("racer_history"):
+        tables = with_prior_history(
+            engine, tables, race_date, parse_period(config["dataset"]["train"])[0], [stadium]
+        )
+    features = build_features(entries, flags, tables=tables)
     if features.feature_columns != feature_columns:
         raise ValueError("inference feature columns do not match the saved training schema")
     predicted = TrifectaPredictor(models).predict_race(features.frame.sort("entry_number"))

@@ -13,9 +13,13 @@ v001 features are built from assembled entry rows. The builder does not query th
 
 Empty `motors` / `boats` tables do not block v001, because those rates come from `entry_programs`. Generation-aware motor or boat history is a later data requirement.
 
-## Disabled later flags
+## v002_racer_history
 
-`racer_history`, `course`, `original_exhibition`, `start_timing`, `tide`, `meeting`, `interaction`, and `comment` are present in `v001_baseline.yaml` and set false. On this tree, `build_features` ignores unknown or unimplemented true flags. Enabling a later flag does not add columns until a later feature module lands.
+The four new columns measure wins over the last 5, 20 and 50 finishes and top-two finishes over the last 20. Windows use available places 1–6 at the same stadium from the training start, ordered by race date and number. Empty histories stay null.
+
+Strict mode selects program and result versions available at prediction time. Historical mode uses final standings through the previous calendar day in Japan. The entire target day is excluded and the evaluation is labeled `exploratory_bulk`. Later corrections may be present.
+
+To reuse an existing fully bulk v001 dataset, run `uv run python scripts/compare_v002.py data/processed/v001_baseline/<dataset-id>`. This preserves v001 features and splits, then trains v002 and scores validation and test separately.
 
 ## Null handling
 
