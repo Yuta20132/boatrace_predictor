@@ -12,7 +12,7 @@ from sqlalchemy.engine import Engine
 
 from boatrace_predictor.datasets.builder import build_race_dataset
 from boatrace_predictor.datasets.modes import normalize_as_of_mode
-from boatrace_predictor.experiment_config import load_experiment_config
+from boatrace_predictor.experiment_config import load_experiment_config, parse_period
 from boatrace_predictor.features.builder import build_features
 from boatrace_predictor.inference.clock import Clock, naive_utc, utc_now
 from boatrace_predictor.inference.fetch_ids import collect_race_fetch_ids
@@ -24,6 +24,7 @@ from boatrace_predictor.inference.provenance import (
     write_job_record,
 )
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
+from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 from boatrace_predictor.training.trainer import load_finish_order_models
 
@@ -57,20 +58,6 @@ def _load_tables(
         start_date=race_date,
         end_date=race_date,
     )
-
-
-def _feature_flags(config_path: Path | None) -> dict[str, bool]:
-    if config_path is None:
-        config_path = Path("configs/experiments/v001_baseline.yaml")
-    config = load_experiment_config(config_path)
-    return {name: bool(value) for name, value in config["features"].items()}
-
-
-def _minutes_before(config_path: Path | None) -> int:
-    if config_path is None:
-        config_path = Path("configs/experiments/v001_baseline.yaml")
-    config = load_experiment_config(config_path)
-    return int(config["dataset"]["prediction_minutes_before_deadline"])
 
 
 def model_files_present(model_dir: Path) -> bool:
@@ -166,8 +153,9 @@ def run_predict_job(
     started = naive_utc(now())
     mode = normalize_as_of_mode(as_of_mode)
     run_name = model_run or model_dir.name
-    minutes = _minutes_before(config_path)
-    flags = _feature_flags(config_path)
+    config = load_experiment_config(config_path or Path("configs/experiments/v001_baseline.yaml"))
+    minutes = int(config["dataset"]["prediction_minutes_before_deadline"])
+    flags = config["features"]
 
     def finish(
         *,
@@ -229,9 +217,7 @@ def run_predict_job(
     except (OSError, ValueError, json.JSONDecodeError):
         return finish(status="failed", failure_reason="missing_model")
 
-    loaded_tables = _load_tables(
-        engine=engine, tables=tables, stadium=stadium, race_date=race_date
-    )
+    loaded_tables = _load_tables(engine=engine, tables=tables, stadium=stadium, race_date=race_date)
     races = loaded_tables.get("races", pl.DataFrame())
     if races.height == 0:
         return finish(status="failed", failure_reason="missing_race")
@@ -251,6 +237,7 @@ def run_predict_job(
         prediction_minutes_before_deadline=minutes,
         include_labels=False,
         as_of_mode=mode,
+        racer_history=config["features"].get("racer_history", False),
     )
     race_rows = built.races.filter(pl.col("race_id") == race_id)
     if race_rows.height == 0:
@@ -294,9 +281,14 @@ def run_predict_job(
             missed_deadline=missed_deadline,
         )
 
+    if flags.get("racer_history") and tables is None:
+        loaded_tables = with_prior_history(
+            engine, loaded_tables, race_date, parse_period(config["dataset"]["train"])[0], [stadium]
+        )
     feature_result = build_features(
         built.entries.filter(pl.col("race_id") == race_id),
         flags,
+        tables=loaded_tables,
     )
     if list(models.feature_columns) != list(feature_result.feature_columns):
         return finish(

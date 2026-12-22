@@ -1,4 +1,4 @@
-"""Join past results that were available by each race prediction time."""
+"""Resolve each previous race version independently at the target cutoff."""
 
 from __future__ import annotations
 
@@ -6,92 +6,97 @@ import polars as pl
 
 from boatrace_predictor.datasets.asof import ensure_datetime_column
 
+SLOT = ["race_id", "entry_number"]
+CANCELLED = ["cancelled", "canceled", "中止", "不成立"]
 
-def _with_available_at(frame: pl.DataFrame, fetches: pl.DataFrame) -> pl.DataFrame:
-    if frame.height == 0:
-        return frame
-    fetch_cols = fetches.select(
-        pl.col("id").alias("fetch_id"),
-        pl.col("available_at_utc"),
+
+def _versions(tables: dict[str, pl.DataFrame], name: str) -> pl.DataFrame:
+    fetches = ensure_datetime_column(tables["source_fetches"], "available_at_utc")
+    times = fetches.select("available_at_utc", fetch_id="id").unique("fetch_id")
+    return (
+        tables[name]
+        .join(times, on="fetch_id")
+        .drop_nulls("available_at_utc")
+        .sort("available_at_utc", "fetch_id")
     )
-    fetch_cols = ensure_datetime_column(fetch_cols, "available_at_utc")
-    joined = frame.join(fetch_cols, on="fetch_id", how="left")
-    return ensure_datetime_column(joined, "available_at_utc")
 
 
-def past_entry_results(
-    entries: pl.DataFrame,
-    tables: dict[str, pl.DataFrame],
-) -> pl.DataFrame:
-    """Return past entry results available at each current race prediction time.
+def _races(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    return tables["races"].select("stadium_number", "race_date", "race_number", race_id="id")
 
-    The current race result is never included. A past row is kept only when
-    ``available_at_utc <= prediction_at_utc`` for the race being predicted.
-    """
-    schema = {
-        "target_race_id": pl.Int64,
-        "racer_number": pl.Int64,
-        "past_race_id": pl.Int64,
-        "finish_place": pl.Int64,
-        "actual_course": pl.Int64,
-        "actual_st": pl.Float64,
-        "exhibition_st": pl.Float64,
-        "available_at_utc": pl.Datetime,
-    }
-    results = tables.get("entry_results", pl.DataFrame())
-    programs = tables.get("entry_programs", pl.DataFrame())
-    previews = tables.get("entry_previews", pl.DataFrame())
-    fetches = tables.get("source_fetches", pl.DataFrame())
-    if results.height == 0 or programs.height == 0 or entries.height == 0:
-        return pl.DataFrame(schema=schema)
 
-    labeled = results
-    if "place_code" in labeled.columns and "finish_place" not in labeled.columns:
-        labeled = labeled.rename({"place_code": "finish_place"})
-    labeled = _with_available_at(labeled, fetches)
-    program_cols = [
-        c
-        for c in ("race_id", "entry_number", "racer_number", "fetch_id")
-        if c in programs.columns
-    ]
-    history = labeled.join(
-        programs.select(program_cols).unique(subset=["race_id", "entry_number"], keep="last"),
-        on=["race_id", "entry_number"],
-        how="left",
+def bulk_finishes(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    programs = _versions(tables, "entry_programs").unique(SLOT, keep="last")
+    results = _versions(tables, "race_results").unique("race_id", keep="last")
+    return (
+        _races(tables)
+        .join(programs.select(*SLOT, "racer_number"), on="race_id")
+        .join(results.select("race_id", "fetch_id", "result_status"), on="race_id")
+        .join(
+            tables["entry_results"].select(*SLOT, "fetch_id", finish_place="place_code"),
+            on=[*SLOT, "fetch_id"],
+        )
     )
-    if previews.height and "exhibition_st" in previews.columns:
-        preview_st = previews.select("race_id", "entry_number", "exhibition_st")
-        history = history.join(preview_st, on=["race_id", "entry_number"], how="left")
-    else:
-        history = history.with_columns(pl.lit(None).cast(pl.Float64).alias("exhibition_st"))
-    if "actual_course" not in history.columns:
-        history = history.with_columns(pl.lit(None).cast(pl.Int64).alias("actual_course"))
-    if "actual_st" not in history.columns:
-        history = history.with_columns(pl.lit(None).cast(pl.Float64).alias("actual_st"))
 
-    current = entries.select(
-        pl.col("race_id").alias("target_race_id"),
-        "racer_number",
-        "prediction_at_utc",
-    ).unique()
-    current = ensure_datetime_column(current, "prediction_at_utc")
-    joined = current.join(history, on="racer_number", how="left")
-    kept = joined.filter(
-        pl.col("race_id").is_not_null()
-        & (pl.col("race_id") != pl.col("target_race_id"))
-        & pl.col("available_at_utc").is_not_null()
-        & pl.col("prediction_at_utc").is_not_null()
-        & (pl.col("available_at_utc") <= pl.col("prediction_at_utc"))
+
+def past_entry_results(entries: pl.DataFrame, tables: dict[str, pl.DataFrame]) -> pl.DataFrame:
+    required = ("entry_results", "race_results", "entry_programs", "source_fetches", "races")
+    if any(name not in tables or tables[name].is_empty() for name in required):
+        return pl.DataFrame()
+    programs = _versions(tables, "entry_programs").select(*SLOT, "racer_number", "available_at_utc")
+    targets = (
+        entries.select(
+            "stadium_number",
+            "racer_number",
+            "prediction_at_utc",
+            target_race_id="race_id",
+            target_date="race_date",
+            target_number="race_number",
+        )
+        .drop_nulls()
+        .unique()
     )
-    if kept.height == 0:
-        return pl.DataFrame(schema=schema)
-    return kept.select(
-        "target_race_id",
-        "racer_number",
-        pl.col("race_id").alias("past_race_id"),
-        pl.col("finish_place").cast(pl.Int64, strict=False),
-        pl.col("actual_course").cast(pl.Int64, strict=False),
-        pl.col("actual_st").cast(pl.Float64, strict=False),
-        pl.col("exhibition_st").cast(pl.Float64, strict=False),
-        "available_at_utc",
+    slots = programs.select(*SLOT, "racer_number").unique().join(_races(tables), on="race_id")
+    candidates = (
+        targets.join(slots, on=["stadium_number", "racer_number"])
+        .filter(
+            (pl.col("race_id") != pl.col("target_race_id"))
+            & (
+                (pl.col("race_date") < pl.col("target_date"))
+                | (
+                    (pl.col("race_date") == pl.col("target_date"))
+                    & (pl.col("race_number") < pl.col("target_number"))
+                )
+            )
+        )
+        .sort("prediction_at_utc")
+    )
+
+    def latest(frame: pl.DataFrame, versions: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+        return frame.join_asof(
+            versions,
+            by=keys,
+            left_on="prediction_at_utc",
+            right_on="available_at_utc",
+            check_sortedness=False,
+        ).drop("available_at_utc")
+
+    assigned = latest(candidates, programs.rename({"racer_number": "assigned"}), SLOT)
+    assigned = assigned.filter(pl.col("assigned") == pl.col("racer_number"))
+    results = _versions(tables, "race_results").select(
+        "race_id", "fetch_id", "available_at_utc", "result_status"
+    )
+    history = latest(assigned, results, ["race_id"]).filter(
+        ~pl.col("result_status").fill_null("").is_in(CANCELLED)
+    )
+    if "entry_previews" in tables and "exhibition_st" in tables["entry_previews"].columns:
+        previews = _versions(tables, "entry_previews").select(
+            *SLOT, "exhibition_st", "available_at_utc"
+        )
+        history = latest(history, previews, SLOT)
+    places = tables["entry_results"].rename({"place_code": "finish_place"})
+    return (
+        history.join(places, on=[*SLOT, "fetch_id"])
+        .filter(pl.col("finish_place").is_between(1, 6))
+        .sort("race_date", "race_number")
     )
