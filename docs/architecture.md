@@ -1,6 +1,6 @@
 # Architecture
 
-This note describes the code on current `master`. Later CLI, artifact, Phase 6â€“9, and backtest work lives on separate pull requests and is not assumed merged here.
+This note describes the code on current `master`. Later CLI, artifact, and Phase 6â€“9 work lives on separate pull requests and is not assumed merged here.
 
 `boatrace_predictor` reads collector tables, builds a point-in-time dataset, generates table-only features, trains three conditional LightGBM models, emits 120 trifecta probabilities, and scores those probabilities. It does not write collector tables.
 
@@ -8,7 +8,7 @@ This note describes the code on current `master`. Later CLI, artifact, Phase 6â€
 
 | Area | Role |
 |---|---|
-| `repositories/` | Read-only queries for races and dataset snapshots |
+| `repositories/` | Read-only queries for races, dataset snapshots, odds, and payouts |
 | `datasets/` | Deadline resolution, as-of joins, labels, splits, validation |
 | `features/` | Shared train/inference feature builder with no DB access |
 | `models/finish_order/` | Conditional first/second/third models and trifecta combination |
@@ -18,9 +18,9 @@ This note describes the code on current `master`. Later CLI, artifact, Phase 6â€
 | `pipelines/build_dataset.py` | Dataset CLI pipeline |
 | `pipelines/preflight.py` | Table, window, label, and as-of readiness without fitting models |
 | `pipelines/train.py` | Train split fit and run artifacts |
-| `cli.py` | `db-check`, `fetch-day`, `dataset`, `preflight`, `train`, `evaluate`, `predict`, `run` |
+| `cli.py` | `db-check`, `fetch-day`, `dataset`, `preflight`, `train`, `evaluate`, `backtest`, `predict`, `run` |
 
-`train` uses the YAML date windows. If preflight finds no trainable labeled rows in the train window, `train` stops with that same report. `backtest` remains unimplemented as a CLI.
+`train` uses the YAML date windows. If preflight finds no trainable labeled rows in the train window, `train` stops with that same report. `evaluate` writes accuracy metrics, a confirmed-payout settlement section, and a separate pre-deadline odds return section. `backtest` scores a saved run with confirmed payouts even when odds tables are empty.
 
 ## Data path
 
@@ -34,4 +34,4 @@ v001 training defaults to historical / exploratory assembly of stored past rows 
 
 ## What fixtures can prove
 
-SQLite fixtures can prove uniqueness, exclusion counts, as-of exclusion, 120 valid probabilities, and model reload. They cannot prove real accuracy, missing rates, or payouts.
+SQLite fixtures can prove uniqueness, exclusion counts, as-of exclusion, 120 valid probabilities, odds as-of exclusion, and model reload. They cannot prove real accuracy, missing rates, or payouts.

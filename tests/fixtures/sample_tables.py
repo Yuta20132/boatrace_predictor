@@ -1002,7 +1002,7 @@ def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> N
         )""",
         """CREATE TABLE race_results (
             race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
-            result_status TEXT, remarks TEXT,
+            result_status TEXT, remarks TEXT, refund_entries TEXT,
             PRIMARY KEY (race_id, fetch_id)
         )""",
         """CREATE TABLE entry_results (
@@ -1044,6 +1044,25 @@ def write_tables_to_sqlite(engine: Engine, tables: dict[str, pl.DataFrame]) -> N
             acceleration_score INTEGER, straight_score INTEGER, turn_score INTEGER,
             adjustment_planned INTEGER, analyzed_at_utc TEXT NOT NULL,
             PRIMARY KEY (fetch_id, item_index, model_version, prompt_hash)
+        )""",
+        """CREATE TABLE odds_snapshots (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            source_updated_at_utc TEXT, is_closing INTEGER,
+            page_kind TEXT NOT NULL DEFAULT 'odds3t',
+            scheduled_at_utc TEXT, deadline_at_utc TEXT,
+            PRIMARY KEY (race_id, fetch_id)
+        )""",
+        """CREATE TABLE trifecta_odds (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            first_entry INTEGER NOT NULL, second_entry INTEGER NOT NULL,
+            third_entry INTEGER NOT NULL, odds REAL, raw_odds TEXT,
+            PRIMARY KEY (race_id, fetch_id, first_entry, second_entry, third_entry)
+        )""",
+        """CREATE TABLE payouts (
+            race_id INTEGER NOT NULL, fetch_id INTEGER NOT NULL,
+            bet_type TEXT NOT NULL, item_index INTEGER NOT NULL,
+            combination TEXT, amount_yen INTEGER, label TEXT, popularity INTEGER,
+            PRIMARY KEY (race_id, fetch_id, bet_type, item_index)
         )""",
     ]
     with engine.begin() as conn:

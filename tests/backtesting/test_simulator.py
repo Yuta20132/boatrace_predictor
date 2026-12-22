@@ -80,6 +80,7 @@ def test_backtest_skips_races_without_pre_deadline_odds_and_settles_refunds() ->
     refunds = pl.DataFrame({"race_id": [3], "refund_yen": [100.0]})
     result = run_backtest(predictions, odds, fetches, times, payouts, refunds)
     assert result.skipped_no_odds == 1
+    assert result.skipped_no_ticket == 0
     assert result.bets.height == 2
     assert result.refunds == 1
     race_1 = result.bets.filter(pl.col("race_id") == 1)
@@ -89,3 +90,44 @@ def test_backtest_skips_races_without_pre_deadline_odds_and_settles_refunds() ->
     assert race_3["refunded"][0] is True
     assert result.return_rate > 0
     assert result.max_drawdown >= 0
+
+
+def test_refund_entries_refund_only_tickets_that_include_those_boats() -> None:
+    predictions = {1: _peaked_rows((1, 2, 3))}
+    odds = pl.DataFrame(
+        {
+            "race_id": [1],
+            "fetch_id": [1],
+            "first": [1],
+            "second": [2],
+            "third": [3],
+            "odds": [15.0],
+        }
+    )
+    fetches = pl.DataFrame(
+        {"id": [1], "available_at_utc": [datetime(2026, 2, 1, 3, 20, 0)]}
+    )
+    times = pl.DataFrame(
+        {"race_id": [1], "prediction_at_utc": [datetime(2026, 2, 1, 3, 25, 0)]}
+    )
+    payouts = pl.DataFrame(
+        {
+            "race_id": [1],
+            "first": [1],
+            "second": [2],
+            "third": [3],
+            "payout_yen": [1500.0],
+        }
+    )
+    refunds = pl.DataFrame(
+        {"race_id": [1], "refund_yen": [None], "refund_entries": ["[6]"]}
+    )
+    kept = run_backtest(predictions, odds, fetches, times, payouts, refunds)
+    assert kept.refunds == 0
+    assert kept.bets["returned"][0] == 1500.0
+    refunds = pl.DataFrame(
+        {"race_id": [1], "refund_yen": [None], "refund_entries": ["[1]"]}
+    )
+    refunded = run_backtest(predictions, odds, fetches, times, payouts, refunds)
+    assert refunded.refunds == 1
+    assert refunded.bets["returned"][0] == 100.0
