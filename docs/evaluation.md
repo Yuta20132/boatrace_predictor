@@ -11,7 +11,7 @@ Probability evaluation and payout backtests are separate.
 - first-place hit rate
 - trifecta Top1, Top5, and Top10 hit rates
 
-`compare_experiments` restricts two runs to shared race IDs. `group_metric_by_key` can group a metric by stadium or month; this tree has no evaluate CLI that writes `metrics.json`.
+`compare_experiments` restricts two runs to shared race IDs. `group_metric_by_key` can group a metric by stadium or month. `evaluate` writes `metrics.json`, including a nested `odds` section that stays separate from these accuracy scores.
 
 These metrics can be computed on synthetic probabilities. Real LogLoss for `v001_baseline` needs the YAML train, validation, and test periods.
 
@@ -19,6 +19,8 @@ Before training, `preflight --config configs/experiments/v001_baseline.yaml` rep
 
 ## Odds and payouts
 
-Odds stay out of the base model inputs. A real backtest needs pre-deadline odds snapshots and confirmed payouts and refunds. Races without pre-deadline odds leave the return evaluation and are counted. Later prices must not fill missing odds. This tree has no odds reader and no backtest engine.
+Odds stay out of the base model inputs. `evaluate` and `backtest` read collector tables `trifecta_odds`, `odds_snapshots`, `payouts`, `race_results.refund_entries`, and `source_fetches`. Ticket selection uses the existing top expected-value rule on odds available by `prediction_at_utc`. Settlement uses confirmed trifecta payouts and refunds. Metrics are return rate and max drawdown. Races without pre-deadline odds leave the return evaluation and are counted. Later prices and closing snapshots (`is_closing=1`) must not fill missing odds. Historical feature assembly does not relax this odds cutoff.
 
-Fixture probabilities and fixture payouts are wiring checks. They are not Phase 5 or Phase 8 results.
+Confirmed `payouts` and `race_results.refund_entries` settle a ticket after the result. They are not pre-deadline odds. Empty `odds_snapshots` or `trifecta_odds` leave every race out of the return evaluation.
+
+A real return rate needs pre-deadline odds snapshots. Fixture probabilities and fixture payouts are wiring checks. They are not Phase 5 or Phase 8 results.

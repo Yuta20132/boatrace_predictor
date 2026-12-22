@@ -26,7 +26,7 @@
 
 設計書のロードマップでは、Phase 1 の完了条件を「Docker・uv・DB接続」とし、収集用テーブルを更新せず大村の1日分を取得できることとしています。
 
-現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、学習前の preflight、表入力の特徴量生成、条件付き3連単120通りの確率計算、学習、評価、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。`v001_baseline` の既定学習は、すでに保存されている過去行を使います。取得がレース後でも学習でき、そのレースは `exploratory_bulk` と記録し、締切前を再現した行としては扱いません。`point_in_time`（旧 `strict`）は `available_at_utc <= prediction_at_utc` を満たす行だけを使い、単一レースの `predict` と `predict-job` は CLI で明示しない限りこの経路です。学習は YAML の期間を使い、学習分割にラベル付き行が無いときは preflight と同じ理由で止まります。実データの精度とバックテストは、履歴行と保存済みモデルが揃うまで判断しません。バックテストのCLIは設計書上の仕様案です。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
+現在の実装で使えるのは、共有MySQLへの読み取り専用接続、場・日付を指定した1日分のレース取得、時点を指定したデータセット組み立て、学習前の preflight、表入力の特徴量生成、条件付き3連単120通りの確率計算、学習、評価、および合成予測に対する指標計算です。同じレースID上で実験間の LogLoss などを比較できます。`v001_baseline` の既定学習は、すでに保存されている過去行を使います。取得がレース後でも学習でき、そのレースは `exploratory_bulk` と記録し、締切前を再現した行としては扱いません。`point_in_time`（旧 `strict`）は `available_at_utc <= prediction_at_utc` を満たす行だけを使い、単一レースの `predict` と `predict-job` は CLI で明示しない限りこの経路です。学習は YAML の期間を使い、学習分割にラベル付き行が無いときは preflight と同じ理由で止まります。保存済み実行は精度評価に加え、予測時点までのオッズと確定払戻で回収率を別枠に出せます。オッズは学習入力ではありません。実データの精度と回収率は、履歴行、保存済みモデル、締切前オッズが揃うまで判断しません。実データの除外件数・欠損率・精度は、履歴行が揃うまで判断しません。
 
 ## リポジトリ構成
 
@@ -55,6 +55,7 @@ boatrace_predictor/
 │   ├── repositories/
 │   │   ├── race.py
 │   │   ├── snapshot.py
+│   │   ├── odds.py
 │   │   └── frames.py
 │   ├── datasets/
 │   │   ├── builder.py
@@ -178,9 +179,13 @@ docker compose run --rm predictor preflight --config "$CONFIG"
 docker compose run --rm predictor train --config "$CONFIG"
 docker compose run --rm predictor evaluate --experiment v001_baseline --run-id "$RUN_ID" \
   --config "$CONFIG" --split validation
+docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID" \
+  --config "$CONFIG" --split validation
 ```
 
 締切前の取得履歴だけで検証するときは、各コマンドで `--data-mode point_in_time` を指定します。`--dataset-dir` で既存のParquetを使う場合も、作成時と同じモードを指定してください。学習時の設定は実行ごとの `config.yaml` と `metadata.json` に保存されます。`metrics.json` の `data_mode` は評価時のモードです。学習時のモードは `training_as_of_mode` に旧名称で残ります。保存済み過去行で学習した実行は `exploratory_bulk` であり、締切前を再現した学習結果ではありません。
+
+`evaluate` は精度指標に加え、予測時点までに取れた3連単オッズと確定払戻から回収率と最大ドローダウンを `metrics.json` の `odds` に分けて書きます。オッズは学習入力ではありません。確定払戻は精算に使い、締切前オッズの代わりにはしません。締切前オッズが無いレースは収益評価から外し、件数を報告します。後の倍率や締切時オッズで穴埋めしません。実データの回収率は締切前オッズが揃うまで判断しません。
 
 `preflight` が `ready_to_train=false` のときは、同じ理由で `train` も止まります。検証期間が空でも学習自体は始まり、early stopping は使いません。テスト期間が空のときは学習後の `evaluate` が対象レースを持てません。
 
@@ -230,7 +235,7 @@ uv run boatrace-predictor evaluate --experiment v001_baseline --run-id "$RUN_ID"
 
 ### 設計書の実行例（実装予定）
 
-設計書が示す学習・評価・推論の流れです。合成データまたは組み立て済みデータセットで配線を確認できます。実データの精度とライブ推論は履歴行と締切前データが揃うまで判断しません。`backtest` は後続です。
+設計書が示す学習・評価・推論の流れです。合成データまたは組み立て済みデータセットで配線を確認できます。実データの精度、回収率、ライブ推論は履歴行と締切前データが揃うまで判断しません。
 
 ```bash
 CONFIG=configs/experiments/v001_baseline.yaml
@@ -242,7 +247,7 @@ docker compose run --rm predictor train --config "$CONFIG"
 # 学習完了時に出力された実行IDを指定する
 RUN_ID=20261219_010000
 docker compose run --rm predictor evaluate --experiment v001_baseline --run-id "$RUN_ID"
-# docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID"
+docker compose run --rm predictor backtest --experiment v001_baseline --run-id "$RUN_ID"
 
 # 個別実行の代わりに、データ作成・学習・評価をまとめて実行
 docker compose run --rm predictor run --config "$CONFIG"

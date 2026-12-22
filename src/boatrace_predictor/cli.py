@@ -8,6 +8,7 @@ from sqlalchemy.engine import Engine
 
 from boatrace_predictor.config import Settings
 from boatrace_predictor.database import DatabaseConnectionError, open_readonly_engine
+from boatrace_predictor.pipelines.backtest import run_backtest_pipeline
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.predict import run_predict
@@ -245,10 +246,47 @@ def evaluate(
         )
     except (ValueError, FileNotFoundError) as exc:
         raise typer.BadParameter(str(exc)) from exc
+    odds = result.metrics.get("odds") or {}
     typer.echo(
         f"experiment={result.experiment} run_id={result.run_id} "
         f"races={result.race_count} log_loss={result.metrics['log_loss']} "
+        f"odds_bets={odds.get('bet_count')} skipped_no_odds={odds.get('skipped_no_odds')} "
+        f"return_rate={odds.get('return_rate')} "
         f"wrote={result.run_dir / 'metrics.json'}"
+    )
+
+
+@app.command("backtest")
+def backtest(
+    experiment: str = typer.Option("v001_baseline", "--experiment", help="Experiment name."),
+    run_id: str = typer.Option(..., "--run-id", help="Training run ID."),
+    artifact_dir: Path | None = typer.Option(None, "--artifact-dir"),
+    config: Path | None = typer.Option(None, "--config"),
+    split: str = typer.Option("test", "--split", help="Split to score: validation or test."),
+    as_of_mode: str | None = _mode_option(),
+    dataset_dir: Path | None = typer.Option(None, "--dataset-dir"),
+) -> None:
+    """Score a saved run with pre-deadline odds and confirmed payouts."""
+    engine = _cli_engine()
+    try:
+        result = run_backtest_pipeline(
+            engine,
+            experiment,
+            run_id,
+            artifact_dir=artifact_dir,
+            config_path=config,
+            split=split,
+            as_of_mode=as_of_mode,
+            dataset_dir=dataset_dir,
+        )
+    except (ValueError, FileNotFoundError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(
+        f"experiment={result.experiment} run_id={result.run_id} "
+        f"races={result.race_count} bets={result.bet_count} "
+        f"skipped_no_odds={result.metrics['skipped_no_odds']} "
+        f"return_rate={result.metrics['return_rate']} "
+        f"wrote={result.run_dir / 'reports' / 'backtest.csv'}"
     )
 
 

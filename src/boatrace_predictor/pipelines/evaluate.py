@@ -15,6 +15,7 @@ from boatrace_predictor.evaluation.metrics import evaluate_races, group_metric_b
 from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
 from boatrace_predictor.inference.predictor import TrifectaPredictor
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
+from boatrace_predictor.pipelines.backtest import attach_odds_evaluation
 from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.training.artifacts import load_json, run_directory
 from boatrace_predictor.training.trainer import load_finish_order_models, select_split_frames
@@ -176,6 +177,7 @@ def run_evaluate(
                 continue
             counts[str(kind)] = counts.get(str(kind), 0) + 1
         metrics["evaluation_counts"] = counts
+    attach_odds_evaluation(engine, run_dir, labeled_predictions, split_races, metrics)
 
     (run_dir / "metrics.json").write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2, default=str),

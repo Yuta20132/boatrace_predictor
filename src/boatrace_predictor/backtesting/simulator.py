@@ -10,12 +10,14 @@ from boatrace_predictor.backtesting.metrics import max_drawdown, return_rate
 from boatrace_predictor.backtesting.strategies import select_top_ev_ticket
 from boatrace_predictor.datasets.asof import ensure_datetime_column
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
+from boatrace_predictor.repositories.odds import parse_refund_entries
 
 
 @dataclass(frozen=True)
 class BacktestResult:
     bets: pl.DataFrame
     skipped_no_odds: int
+    skipped_no_ticket: int
     stake: float
     returned: float
     return_rate: float
@@ -59,6 +61,29 @@ def select_pre_deadline_odds(
     )
 
 
+def _refund_lookup(refunds: pl.DataFrame | None) -> dict[int, list[int] | None]:
+    """Map race IDs to refunded boats. None means the whole race is refunded."""
+    lookup: dict[int, list[int] | None] = {}
+    if refunds is None or refunds.height == 0:
+        return lookup
+    for row in refunds.iter_rows(named=True):
+        race_id = int(row["race_id"])
+        raw_entries = row.get("refund_entries")
+        boats = parse_refund_entries(raw_entries)
+        if boats:
+            lookup[race_id] = boats
+        elif raw_entries in (None, ""):
+            # Legacy race-level refunds have no boat list.
+            lookup[race_id] = None
+    return lookup
+
+
+def _ticket_refunded(combo: tuple[int, int, int], refunded: list[int] | None) -> bool:
+    if refunded is None:
+        return True
+    return any(boat in refunded for boat in combo)
+
+
 def run_backtest(
     predictions: dict[int, list[TrifectaProbability]],
     odds: pl.DataFrame,
@@ -74,12 +99,11 @@ def run_backtest(
     if payouts.height:
         for row in payouts.iter_rows(named=True):
             payout_lookup[(int(row["race_id"]), _combo(row))] = float(row["payout_yen"])
-    refund_races = set()
-    if refunds is not None and refunds.height:
-        refund_races = {int(v) for v in refunds["race_id"].to_list()}
+    refund_lookup = _refund_lookup(refunds)
 
     rows = []
-    skipped = 0
+    skipped_no_odds = 0
+    skipped_no_ticket = 0
     refund_count = 0
     equity = [0.0]
     total_stake = 0.0
@@ -89,7 +113,7 @@ def run_backtest(
             usable.filter(pl.col("race_id") == race_id) if usable.height else usable
         )
         if race_odds_frame.height == 0:
-            skipped += 1
+            skipped_no_odds += 1
             continue
         odds_map = {
             _combo(row): float(row["odds"])
@@ -97,11 +121,11 @@ def run_backtest(
         }
         selected = select_top_ev_ticket(combos, odds_map)
         if selected is None:
-            skipped += 1
+            skipped_no_ticket += 1
             continue
         combo, observed_odds, ev = selected
         returned = 0.0
-        refunded = race_id in refund_races
+        refunded = race_id in refund_lookup and _ticket_refunded(combo, refund_lookup[race_id])
         if refunded:
             returned = stake_per_bet
             refund_count += 1
@@ -138,7 +162,8 @@ def run_backtest(
     )
     return BacktestResult(
         bets=bets,
-        skipped_no_odds=skipped,
+        skipped_no_odds=skipped_no_odds,
+        skipped_no_ticket=skipped_no_ticket,
         stake=total_stake,
         returned=total_return,
         return_rate=return_rate(total_stake, total_return),

@@ -13,6 +13,7 @@ v001 training defaults to `dataset.data_mode: historical` (legacy `as_of_mode: e
 - Target-race start timing, actual course, finish order, payouts, and result-phase weather
 - Exhibition, program, or weather rows whose `available_at_utc` is after the prediction time
 - Odds, as model inputs
+- Missing pre-deadline odds filled from later or closing prices
 - Past results that were not available by the prediction time
 
 Adding a later preview or result must not change features for the earlier prediction time.
