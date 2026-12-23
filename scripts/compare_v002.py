@@ -18,7 +18,9 @@ from boatrace_predictor.features.schema import (
     INTERACTION_COLUMNS,
     MOTOR_HISTORY_COLUMNS,
     RACER_HISTORY_COLUMNS,
+    WIND_COMPONENT_COLUMNS,
 )
+from boatrace_predictor.features.weather import add_wind_components
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.train import run_train
 from boatrace_predictor.training.artifacts import new_run_id
@@ -57,6 +59,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--wind", action="store_true", help="Compare wind components for v008")
     variants.add_argument("--interaction", action="store_true", help="Compare neighbors for v007")
     variants.add_argument("--st", type=Path, help="Use verified actual ST labels for v006")
     variants.add_argument("--motor", action="store_true", help="Use Omura fleet dates for v004")
@@ -67,7 +70,11 @@ def main() -> None:
         source.entries["evaluation_kind"].unique()
     ) != {"exploratory_bulk"}:
         raise ValueError("expected a bulk v001 baseline dataset")
-    if args.interaction:
+    if args.wind:
+        experiment = "v008_weather"
+        columns = WIND_COMPONENT_COLUMNS
+        history = add_wind_components(source.entries)
+    elif args.interaction:
         experiment = "v007_interaction"
         columns = INTERACTION_COLUMNS
         history = add_interaction_features(source.entries)

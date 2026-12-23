@@ -28,7 +28,7 @@ from boatrace_predictor.features.schema import (
 )
 from boatrace_predictor.features.start_timing import add_start_timing_features
 from boatrace_predictor.features.tide import add_tide_features
-from boatrace_predictor.features.weather import add_weather_features
+from boatrace_predictor.features.weather import add_weather_features, add_wind_components
 
 
 @dataclass(frozen=True)
@@ -75,6 +75,8 @@ def build_features(
         work = add_exhibition_features(work)
     if feature_flags.get("weather", False):
         work = add_weather_features(work)
+    if feature_flags.get("wind_components", False):
+        work = add_wind_components(work)
     if feature_flags.get("relative", False):
         work = add_relative_features(work)
     if feature_flags.get("racer_history", False):
