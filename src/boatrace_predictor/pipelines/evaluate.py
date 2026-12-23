@@ -18,6 +18,7 @@ from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
 from boatrace_predictor.pipelines.backtest import attach_return_evaluation
 from boatrace_predictor.pipelines.build_dataset import check_processed_mode, run_build_dataset
 from boatrace_predictor.training.artifacts import load_json, run_directory
+from boatrace_predictor.training.start_timing import SCORE, score_start_timing
 from boatrace_predictor.training.trainer import load_finish_order_models, select_split_frames
 
 
@@ -137,6 +138,10 @@ def run_evaluate(
 
     split_races = races.filter(pl.col("split") == split) if "split" in races.columns else races
     _split_entries, split_features = select_split_frames(entries, features, split)
+    if SCORE in models.feature_columns and split_features.height:
+        split_features = score_start_timing(
+            split_features, run_dir / "models", split_races["race_date"].min()
+        )
     labels = _labels_from_races(split_races)
     predictable_ids = []
     if split_races.height:

@@ -27,6 +27,7 @@ from boatrace_predictor.inference.provenance import (
 from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
 from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
+from boatrace_predictor.training.start_timing import SCORE, score_start_timing
 from boatrace_predictor.training.trainer import load_finish_order_models
 
 MODEL_FILES = ("first_place.txt", "second_place.txt", "third_place.txt", "features.json")
@@ -291,7 +292,23 @@ def run_predict_job(
         flags,
         tables=loaded_tables,
     )
-    if list(models.feature_columns) != list(feature_result.feature_columns):
+    frame = feature_result.frame
+    if SCORE in models.feature_columns:
+        try:
+            frame = score_start_timing(frame, model_dir, race_date)
+        except (OSError, ValueError):
+            return finish(
+                status="failed",
+                failure_reason="invalid_start_timing_model",
+                race_id=race_id,
+                prediction_at=prediction_at,
+                closed_at=closed_at,
+                fetch_ids=fetch_ids,
+                evaluation_kind=evaluation_kind,
+                delayed=delayed,
+                missed_deadline=missed_deadline,
+            )
+    if frame.columns != ["race_id", *models.feature_columns]:
         return finish(
             status="failed",
             failure_reason="schema_mismatch",
@@ -305,7 +322,7 @@ def run_predict_job(
             missed_deadline=missed_deadline,
         )
 
-    if feature_result.frame.height != 6:
+    if frame.height != 6:
         return finish(
             status="failed",
             failure_reason="missing_inputs",
@@ -313,13 +330,13 @@ def run_predict_job(
             prediction_at=prediction_at,
             closed_at=closed_at,
             fetch_ids=fetch_ids,
-            feature_schema=list(feature_result.feature_columns),
+            feature_schema=list(models.feature_columns),
             evaluation_kind=str(evaluation_kind) if evaluation_kind else None,
             delayed=delayed,
             missed_deadline=missed_deadline,
         )
 
-    probabilities = TrifectaPredictor(models).predict_race(feature_result.frame)
+    probabilities = TrifectaPredictor(models).predict_race(frame)
     finished_probe = naive_utc(now())
     missed_deadline = closed_at is not None and finished_probe >= closed_at
     predictions = prediction_frame(
@@ -337,7 +354,7 @@ def run_predict_job(
         prediction_at=prediction_at,
         closed_at=closed_at,
         fetch_ids=fetch_ids,
-        feature_schema=list(feature_result.feature_columns),
+        feature_schema=list(models.feature_columns),
         evaluation_kind=str(evaluation_kind) if evaluation_kind else None,
         delayed=delayed,
         missed_deadline=missed_deadline,

@@ -1,4 +1,4 @@
-"""Rebuild v002, v003 or v004 from a labeled historical v001 dataset without a database."""
+"""Rebuild v002, v003, v004 or v006 from a labeled historical v001 dataset without a database."""
 
 import argparse
 import json
@@ -30,14 +30,32 @@ def verified_finishes(entries: pl.DataFrame, path: Path) -> pl.DataFrame:
         courses.rename({"place_code": "finish_place"}), on=keys, how="inner", validate="1:1"
     )
     if matched.height != labels.height or matched.height != courses.height:
-        raise ValueError("course results and v001 labels do not match")
+        raise ValueError("result rows and v001 labels do not match")
     return matched
+
+
+def timing_report(history: pl.DataFrame, run_dir: Path) -> list[dict]:
+    scores = pl.read_parquet(run_dir / "start_timing_scores.parquet")
+    paired = history.join(scores, on=["race_id", "entry_number"], validate="1:1").drop_nulls(
+        ["actual_st", "average_st", "predicted_st"]
+    )
+    return (
+        paired.group_by("split")
+        .agg(
+            rows=pl.len(),
+            predicted_st_mae=(pl.col("predicted_st") - pl.col("actual_st")).abs().mean(),
+            average_st_mae=(pl.col("average_st") - pl.col("actual_st")).abs().mean(),
+        )
+        .sort("split")
+        .to_dicts()
+    )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--st", type=Path, help="Use verified actual ST labels for v006")
     variants.add_argument("--motor", action="store_true", help="Use Omura fleet dates for v004")
     variants.add_argument("--courses", type=Path, help="Use a matching course TSV for v003")
     args = parser.parse_args()
@@ -46,7 +64,11 @@ def main() -> None:
         source.entries["evaluation_kind"].unique()
     ) != {"exploratory_bulk"}:
         raise ValueError("expected a bulk v001 baseline dataset")
-    if args.motor:
+    if args.st:
+        experiment = "v006_start_timing"
+        columns = ["actual_st"]
+        history = verified_finishes(source.entries, args.st)
+    elif args.motor:
         experiment = "v004_motor"
         columns = MOTOR_HISTORY_COLUMNS
         history = previous_day_motor(source.entries, source.entries)
@@ -60,12 +82,16 @@ def main() -> None:
         experiment = "v002_racer_history"
         columns = RACER_HISTORY_COLUMNS
         history = previous_day_history(source.entries, source.entries)
-    features = source.features.join(
-        history.select("race_id", "entry_number", *columns),
-        on=["race_id", "entry_number"],
-        how="left",
-        validate="1:1",
-        maintain_order="left",
+    features = (
+        source.features
+        if args.st
+        else source.features.join(
+            history.select("race_id", "entry_number", *columns),
+            on=["race_id", "entry_number"],
+            how="left",
+            validate="1:1",
+            maintain_order="left",
+        )
     )
     print(history.group_by("split").agg(pl.len(), pl.col(columns[0]).count()))
     run = new_run_id()
@@ -75,6 +101,16 @@ def main() -> None:
         shutil.copyfile(source.output_dir / name, dest / name)
     features.write_parquet(dest / "features.parquet")
     metadata = dict(source.exclusions, experiment=experiment, source_dataset=str(source.output_dir))
+    if args.st:
+        metadata["st_source"] = str(args.st)
+        history.select(
+            "race_id",
+            "entry_number",
+            "actual_st",
+            "available_at_utc",
+            "result_status",
+            "fetch_id",
+        ).write_parquet(dest / "start_timing_labels.parquet")
     if args.courses:
         metadata["course_source"] = str(args.courses)
     (dest / "exclusions.json").write_text(json.dumps(metadata, indent=2))
@@ -88,6 +124,9 @@ def main() -> None:
         run_id=run,
         as_of_mode="exploratory",
     )
+    if args.st:
+        report = timing_report(history, trained.run_dir)
+        (trained.run_dir / "reports" / "start_timing.json").write_text(json.dumps(report, indent=2))
     print(trained.run_dir)
     for split in ("validation", "test"):
         result = run_evaluate(

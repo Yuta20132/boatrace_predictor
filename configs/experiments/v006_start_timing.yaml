@@ -1,0 +1,35 @@
+experiment:
+  name: v006_start_timing
+  description: 大村の初期モデルに過去期間で学習した本番ST予測を追加
+  seed: 42
+dataset:
+  stadium_numbers: [24]
+  prediction_minutes_before_deadline: 5
+  data_mode: point_in_time
+  train: {start_date: "2022-01-01", end_date: "2024-12-31"}
+  validation: {start_date: "2025-01-01", end_date: "2025-12-31"}
+  test: {start_date: "2026-01-01", end_date: "2026-11-30"}
+features:
+  basic: true
+  racer: true
+  racer_history: false
+  course: false
+  motor: true
+  boat: true
+  exhibition: true
+  original_exhibition: false
+  start_timing: false
+  weather: true
+  tide: false
+  meeting: false
+  relative: true
+  interaction: false
+  comment: false
+model:
+  type: lightgbm
+  strategy: conditional_trifecta
+  config: configs/models/lightgbm.yaml
+calibration:
+  enabled: false
+auxiliary:
+  predict_start_timing: true
