@@ -27,6 +27,7 @@ MOTOR_HISTORY_COLUMNS = ["motor_top2_rate_20", "motor_adjusted_top2_20"]
 MOTOR_COLUMNS = ["motor_top_2_percent", "motor_top_3_percent"]
 BOAT_COLUMNS = ["boat_top_2_percent", "boat_top_3_percent"]
 EXHIBITION_COLUMNS = ["exhibition_course", "exhibition_st", "exhibition_time_sec"]
+WIND_COMPONENT_COLUMNS = ["tailwind_mps", "crosswind_mps"]
 WEATHER_COLUMNS = [
     "wind_speed_mps",
     "wind_direction_number",
@@ -144,6 +145,8 @@ def selected_feature_columns(flags: dict[str, bool]) -> list[str]:
         columns.extend(INTERACTION_COLUMNS)
     if flags.get("comment", False):
         columns.extend(COMMENT_COLUMNS)
+    if flags.get("wind_components", False):
+        columns.extend(WIND_COMPONENT_COLUMNS)
     # Preserve order while dropping duplicates.
     seen: set[str] = set()
     ordered: list[str] = []
