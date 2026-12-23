@@ -1,4 +1,4 @@
-"""Rebuild v002, v003, v004 or v006 from a labeled historical v001 dataset without a database."""
+"""Rebuild a feature experiment from a labeled historical v001 dataset without a database."""
 
 import argparse
 import json
@@ -10,10 +10,12 @@ from sqlalchemy import create_engine
 
 from boatrace_predictor.datasets.loader import load_processed_dataset
 from boatrace_predictor.features.course import previous_day_course
+from boatrace_predictor.features.interaction import add_interaction_features
 from boatrace_predictor.features.motor_history import previous_day_motor
 from boatrace_predictor.features.racer_history import previous_day_history
 from boatrace_predictor.features.schema import (
     COURSE_COLUMNS,
+    INTERACTION_COLUMNS,
     MOTOR_HISTORY_COLUMNS,
     RACER_HISTORY_COLUMNS,
 )
@@ -55,6 +57,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--interaction", action="store_true", help="Compare neighbors for v007")
     variants.add_argument("--st", type=Path, help="Use verified actual ST labels for v006")
     variants.add_argument("--motor", action="store_true", help="Use Omura fleet dates for v004")
     variants.add_argument("--courses", type=Path, help="Use a matching course TSV for v003")
@@ -64,7 +67,11 @@ def main() -> None:
         source.entries["evaluation_kind"].unique()
     ) != {"exploratory_bulk"}:
         raise ValueError("expected a bulk v001 baseline dataset")
-    if args.st:
+    if args.interaction:
+        experiment = "v007_interaction"
+        columns = INTERACTION_COLUMNS
+        history = add_interaction_features(source.entries)
+    elif args.st:
         experiment = "v006_start_timing"
         columns = ["actual_st"]
         history = verified_finishes(source.entries, args.st)

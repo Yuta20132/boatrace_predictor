@@ -49,7 +49,15 @@ ORIGINAL_EXHIBITION_COLUMNS = [
 START_TIMING_COLUMNS = ["past_st_mean", "past_st_std", "past_exhibition_st_diff"]
 TIDE_COLUMNS = ["tide_cm", "tide_delta_cm"]
 MEETING_COLUMNS = ["meeting_points", "meeting_rank"]
-INTERACTION_COLUMNS = ["inner_exhibition_st_diff", "outer_win_rate_diff"]
+INTERACTION_COLUMNS = [
+    "inner_exhibition_st_diff",
+    "outer_exhibition_st_diff",
+    "inner_average_st_diff",
+    "outer_average_st_diff",
+    "inner_win_rate_diff",
+    "outer_win_rate_diff",
+    "best_rival_win_rate_diff",
+]
 COMMENT_COLUMNS = ["comment_score"]
 
 RELATIVE_SOURCE_HIGHER_BETTER = [
