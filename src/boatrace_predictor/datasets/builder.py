@@ -328,7 +328,7 @@ def build_race_dataset(
     prediction_minutes_before_deadline: int = 5,
     include_labels: bool = True,
     as_of_mode: str = "strict",
-    racer_history: bool = False,
+    result_history: bool = False,
 ) -> DatasetBuildResult:
     """Join collector tables into one row per race entry at the prediction time.
 
@@ -499,7 +499,7 @@ def build_race_dataset(
         late_race_ids,
         mode,
     )
-    if racer_history and allow_after_prediction and race_summary.height:
+    if result_history and allow_after_prediction and race_summary.height:
         # The previous-day proxy cannot certify historical publication times.
         race_summary = race_summary.with_columns(
             pl.when(pl.col("prediction_at_utc").is_not_null())
