@@ -13,7 +13,11 @@ from sqlalchemy.engine import Engine
 from boatrace_predictor.config import Settings, load_yaml_config
 from boatrace_predictor.datasets.builder import count_evaluation_kinds
 from boatrace_predictor.datasets.modes import data_mode_name
-from boatrace_predictor.experiment_config import dataset_as_of_mode, load_experiment_config
+from boatrace_predictor.experiment_config import (
+    dataset_as_of_mode,
+    load_experiment_config,
+    parse_period,
+)
 from boatrace_predictor.features.schema import (
     COURSE_COLUMNS,
     MOTOR_HISTORY_COLUMNS,
@@ -30,6 +34,7 @@ from boatrace_predictor.training.artifacts import (
     write_resolved_config,
 )
 from boatrace_predictor.training.params import load_model_params
+from boatrace_predictor.training.start_timing import SCORE, fit_start_timing
 from boatrace_predictor.training.trainer import (
     save_feature_schema,
     save_finish_order_models,
@@ -101,6 +106,24 @@ def run_train(
     feature_columns = [c for c in features.columns if c != "race_id"]
     if feature_columns != selected_feature_columns(experiment["features"]):
         raise ValueError("dataset feature columns do not match experiment")
+    if experiment.get("auxiliary", {}).get("predict_start_timing"):
+        labels = (
+            pl.read_parquet(dataset_dir / "start_timing_labels.parquet")
+            if dataset_dir is not None
+            else built.timing_labels
+        )
+        if labels is None:
+            raise ValueError("missing ST training labels")
+        features = fit_start_timing(
+            entries,
+            features,
+            labels,
+            parse_period(experiment["dataset"]["train"])[1],
+            resolved_mode,
+            seed,
+            run_dir / "models",
+        )
+        feature_columns.append(SCORE)
     dtypes = {name: str(features.schema[name]) for name in feature_columns}
     train_entries, train_features = select_split_frames(entries, features, "train")
     validation_entries, validation_features = select_split_frames(entries, features, "validation")

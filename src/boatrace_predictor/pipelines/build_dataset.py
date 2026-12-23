@@ -24,6 +24,7 @@ from boatrace_predictor.features.builder import build_features
 from boatrace_predictor.features.registry import uses_result_history
 from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
+from boatrace_predictor.training.start_timing import st_labels
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class DatasetPipelineResult:
     evaluation_counts: dict[str, int]
     as_of_mode: str
     output_dir: Path | None
+    timing_labels: pl.DataFrame | None = None
 
 
 def check_processed_mode(entries: pl.DataFrame, mode: str) -> None:
@@ -92,6 +94,9 @@ def run_build_dataset(
         )
     features = build_features(entries, feature_flags, tables=tables).frame
 
+    timing_labels = None
+    if include_labels and config.get("auxiliary", {}).get("predict_start_timing"):
+        timing_labels = st_labels(tables)
     written_dir = None
     if output_dir is not None:
         written_dir = output_dir
@@ -99,6 +104,8 @@ def run_build_dataset(
         entries.write_parquet(written_dir / "entries.parquet")
         races.write_parquet(written_dir / "races.parquet")
         features.write_parquet(written_dir / "features.parquet")
+        if timing_labels is not None:
+            timing_labels.write_parquet(written_dir / "start_timing_labels.parquet")
         payload = {
             "experiment": config["experiment"]["name"],
             "built_at_utc": datetime.now(UTC).isoformat(),
@@ -125,4 +132,5 @@ def run_build_dataset(
         evaluation_counts=built.evaluation_counts,
         as_of_mode=mode,
         output_dir=written_dir,
+        timing_labels=timing_labels,
     )

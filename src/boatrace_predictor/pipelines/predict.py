@@ -20,6 +20,7 @@ from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
 from boatrace_predictor.repositories.history import with_prior_history
 from boatrace_predictor.repositories.snapshot import SnapshotRepository
 from boatrace_predictor.training.artifacts import load_json, run_directory
+from boatrace_predictor.training.start_timing import SCORE, score_start_timing
 from boatrace_predictor.training.trainer import load_finish_order_models
 
 
@@ -91,9 +92,12 @@ def run_predict(
             engine, tables, race_date, parse_period(config["dataset"]["train"])[0], [stadium]
         )
     features = build_features(entries, flags, tables=tables)
-    if features.feature_columns != feature_columns:
+    frame = features.frame
+    if SCORE in feature_columns:
+        frame = score_start_timing(frame, run_dir / "models", race_date)
+    if frame.columns != ["race_id", *feature_columns]:
         raise ValueError("inference feature columns do not match the saved training schema")
-    predicted = TrifectaPredictor(models).predict_race(features.frame.sort("entry_number"))
+    predicted = TrifectaPredictor(models).predict_race(frame.sort("entry_number"))
 
     output_path = None
     if output_dir is not None:
