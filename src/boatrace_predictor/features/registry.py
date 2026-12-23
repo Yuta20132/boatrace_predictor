@@ -21,6 +21,7 @@ IMPLEMENTED_FLAGS = frozenset(
         "meeting",
         "interaction",
         "comment",
+        "comment_analysis",
     }
 )
 

@@ -19,6 +19,7 @@ from boatrace_predictor.experiment_config import (
     parse_period,
 )
 from boatrace_predictor.features.schema import (
+    COMMENT_ANALYSIS_COLUMNS,
     COURSE_COLUMNS,
     MOTOR_HISTORY_COLUMNS,
     RACER_HISTORY_COLUMNS,
@@ -131,6 +132,14 @@ def run_train(
         raise ValueError("no trainable labeled rows")
     if train_entries.filter(pl.col("is_trainable")).height == 0:
         raise ValueError("no trainable labeled rows")
+
+    if experiment["features"].get("comment_analysis"):
+        eligible = train_entries.filter(pl.col("is_trainable")).select("race_id").unique()
+        scores = train_features.join(eligible, on="race_id", how="semi").select(
+            COMMENT_ANALYSIS_COLUMNS
+        )
+        if not any(scores[col].count() for col in scores.columns):
+            raise ValueError("comment_analysis has no usable scores in the training split")
 
     for group, columns in (
         ("racer_history", RACER_HISTORY_COLUMNS),

@@ -159,17 +159,18 @@ COMMENT_ANALYSES_SCHEMA = {
     "comment_score": pl.Float64,
 }
 COMMENT_ANALYSES_LIVE_SCHEMA = {
+    "race_id": pl.Int64,
+    "racer_number": pl.Int64,
     "fetch_id": pl.Int64,
     "item_index": pl.Int64,
+    "model_version": pl.String,
+    "prompt_hash": pl.String,
+    "published_at_utc": pl.String,
+    "analyzed_at_utc": pl.Datetime,
     "acceleration_score": pl.Int64,
     "straight_score": pl.Int64,
     "turn_score": pl.Int64,
-}
-RACER_COMMENTS_SCHEMA = {
-    "fetch_id": pl.Int64,
-    "item_index": pl.Int64,
-    "race_id": pl.Int64,
-    "racer_number": pl.Int64,
+    "adjustment_planned": pl.Int64,
 }
 
 
@@ -556,44 +557,47 @@ class SnapshotRepository:
                 {"race_ids": race_ids},
                 expanding=("race_ids",),
             )
-        if not {"fetch_id", "item_index"} <= columns:
+        comment_columns = _table_columns(inspector, "racer_comments")
+        required = set(COMMENT_ANALYSES_LIVE_SCHEMA) - {
+            "race_id",
+            "racer_number",
+            "published_at_utc",
+        }
+        required_comments = {
+            "fetch_id",
+            "item_index",
+            "stadium_number",
+            "race_id",
+            "racer_number",
+            "published_at_utc",
+            "page_date",
+            "comment_type",
+        }
+        if (
+            not required <= columns
+            or not required_comments <= comment_columns
+            or entry_programs.is_empty()
+        ):
             return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
         analyses = fetch_frame(
             self._engine,
             """
-            SELECT fetch_id, item_index, acceleration_score, straight_score, turn_score
-            FROM racer_comment_analyses
+            SELECT r.id AS race_id, c.racer_number, c.fetch_id, c.item_index,
+                   c.published_at_utc, a.analyzed_at_utc, a.model_version, a.prompt_hash,
+                   a.acceleration_score, a.straight_score, a.turn_score, a.adjustment_planned
+            FROM races r JOIN racer_comments c ON c.stadium_number = r.stadium_number
+              AND (c.race_id = r.id OR (c.race_id IS NULL AND c.page_date = r.race_date))
+            JOIN racer_comment_analyses a ON a.fetch_id = c.fetch_id AND a.item_index = c.item_index
+            WHERE r.id IN :race_ids
+              AND c.comment_type IN ('before_race','preinspection','update','before')
             """,
             COMMENT_ANALYSES_LIVE_SCHEMA,
-        )
-        comment_columns = _table_columns(inspector, "racer_comments")
-        if analyses.height == 0 or not {"fetch_id", "item_index", "race_id"} <= comment_columns:
-            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
-        comments = fetch_frame(
-            self._engine,
-            """
-            SELECT fetch_id, item_index, race_id, racer_number
-            FROM racer_comments
-            WHERE race_id IN :race_ids
-            """,
-            RACER_COMMENTS_SCHEMA,
             {"race_ids": race_ids},
             expanding=("race_ids",),
         )
-        joined = analyses.join(comments, on=["fetch_id", "item_index"], how="inner")
-        if joined.height == 0 or entry_programs.height == 0:
-            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
         entries = entry_programs.select("race_id", "entry_number", "racer_number").unique()
-        with_entry = joined.join(entries, on=["race_id", "racer_number"], how="inner")
-        if with_entry.height == 0:
-            return pl.DataFrame(schema=COMMENT_ANALYSES_SCHEMA)
-        # Live analyses have no comment_score. Keep the race join and leave the
-        # feature column empty rather than inventing a collector field.
-        return with_entry.select(
-            pl.col("race_id").cast(pl.Int64),
-            pl.col("entry_number").cast(pl.Int64),
-            pl.col("fetch_id").cast(pl.Int64),
-            pl.lit(None).cast(pl.Float64).alias("comment_score"),
+        return analyses.join(entries, on=["race_id", "racer_number"], how="inner").with_columns(
+            pl.lit(None, dtype=pl.Float64).alias("comment_score")
         )
 
     def _fetch_tides(self, inspector: object, stadium_numbers: list[int]) -> pl.DataFrame:
