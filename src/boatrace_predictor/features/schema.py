@@ -59,6 +59,12 @@ INTERACTION_COLUMNS = [
     "outer_win_rate_diff",
     "best_rival_win_rate_diff",
 ]
+COMMENT_ANALYSIS_COLUMNS = [
+    "acceleration_score",
+    "straight_score",
+    "turn_score",
+    "adjustment_planned",
+]
 COMMENT_COLUMNS = ["comment_score"]
 
 RELATIVE_SOURCE_HIGHER_BETTER = [
@@ -145,6 +151,8 @@ def selected_feature_columns(flags: dict[str, bool]) -> list[str]:
         columns.extend(INTERACTION_COLUMNS)
     if flags.get("comment", False):
         columns.extend(COMMENT_COLUMNS)
+    if flags.get("comment_analysis", False):
+        columns.extend(COMMENT_ANALYSIS_COLUMNS)
     if flags.get("wind_components", False):
         columns.extend(WIND_COMPONENT_COLUMNS)
     # Preserve order while dropping duplicates.
