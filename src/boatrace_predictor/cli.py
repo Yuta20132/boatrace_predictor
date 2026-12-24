@@ -10,6 +10,7 @@ from boatrace_predictor.config import Settings
 from boatrace_predictor.database import DatabaseConnectionError, open_readonly_engine
 from boatrace_predictor.pipelines.backtest import run_backtest_pipeline
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.ensemble import run_ensemble
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.predict import run_predict
 from boatrace_predictor.pipelines.predict_job import run_predict_job
@@ -409,6 +410,15 @@ def predict_job(
         typer.echo(f"wrote={result.output_dir}")
     if result.status != "ok":
         raise typer.Exit(code=1)
+
+
+@app.command()
+def ensemble(
+    config: Path = Path("configs/experiments/v010_ensemble.yaml"),
+    artifact_dir: Path = Path("artifacts"),
+) -> None:
+    """Compare historical saved predictions with their equal-weight mean."""
+    typer.echo(run_ensemble(config, artifact_dir))
 
 
 if __name__ == "__main__":
