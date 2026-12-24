@@ -73,6 +73,8 @@ def run_train(
     dataset_dir: Path | None = None,
 ) -> TrainPipelineResult:
     experiment = load_experiment_config(config_path)
+    if experiment["model"].get("type") == "ensemble":
+        raise ValueError("Use the ensemble command to combine saved predictions")
     experiment_name = str(experiment["experiment"]["name"])
     seed = int(experiment["experiment"].get("seed", 42))
     params = load_model_params(config_path, experiment)

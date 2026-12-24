@@ -71,7 +71,7 @@ def validate_trifecta_probs(rows: list[TrifectaProbability]) -> None:
         if any(boat not in BOATS for boat in (first, second, third)):
             raise ValueError("combination uses a boat outside 1-6")
     for row in rows:
-        if row.probability < 0 or row.probability > 1:
+        if not 0 <= row.probability <= 1:
             raise ValueError("probability outside [0, 1]")
     total = sum(row.probability for row in rows)
     if abs(total - 1.0) > PROB_SUM_TOLERANCE:

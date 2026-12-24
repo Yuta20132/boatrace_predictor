@@ -1,0 +1,19 @@
+experiment:
+  name: v010_ensemble
+  baseline: v001_baseline
+dataset:
+  data_mode: historical
+  races: data/processed/v001_baseline/20261223_004447_historical/races.parquet
+  payouts: artifacts/experiments/v001_baseline/20261223_004506/reports/payouts.csv
+features: {}
+model:
+  type: ensemble
+  strategy: equal_probability_mean
+  members:
+    v001_baseline: "20261223_004506"
+    v002_racer_history: "20261223_012718"
+    v003_course: "20261223_014220"
+    v004_motor: "20261223_015836"
+    v006_start_timing: "20261224_004638"
+    v007_interaction: "20261224_010557"
+    v008_weather: "20261224_011654"
