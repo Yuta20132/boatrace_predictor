@@ -23,6 +23,11 @@ dev = [
     "ruff>=0.9.10",
     "types-pyyaml>=6.0.12.20241230",
 ]
+notebook = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.7.0",
+    "nbconvert>=7.18.0",
+]
 
 [project.scripts]
 boatrace-predictor = "boatrace_predictor.cli:app"

@@ -1,0 +1,44 @@
+from pathlib import Path
+
+import polars as pl
+import pytest
+from sqlalchemy import create_engine
+
+from boatrace_predictor import notebook
+from boatrace_predictor.pipelines.build_dataset import run_build_dataset
+from boatrace_predictor.pipelines.train import run_train
+from tests.fixtures.sample_tables import trainable_split_tables, write_tables_to_sqlite
+
+
+def test_notebook_local_replay(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(notebook, "OUTPUT", tmp_path / "runs")
+    db = create_engine("sqlite://")
+    write_tables_to_sqlite(db, trainable_split_tables())
+    data = tmp_path / "data"
+    built = run_build_dataset(
+        db, Path("configs/experiments/v008_weather.yaml"), output_dir=data, as_of_mode="exploratory"
+    )
+    # Emulate later collection on fixture races for the historical notebook.
+    races = built.races.with_columns(evaluation_kind=pl.lit("exploratory_bulk"))
+    races.write_parquet(data / "races.parquet")
+    pay = tmp_path / "payouts.csv"
+    races.select(
+        "race_id",
+        "race_date",
+        combination=pl.concat_str("first_place", "second_place", "third_place", separator="-"),
+        amount_yen=pl.lit(700),
+        refund_entries=pl.lit("[]"),
+        fetch_id=pl.lit(1),
+    ).write_csv(pay)
+    engine, payouts = notebook.local_payouts(pay)
+    cfg, directory, target = notebook.prepare("v008", {"n_estimators": 3, "n_jobs": 1}, 42, data)
+    trained = run_train(engine, cfg, artifact_dir=notebook.OUTPUT, dataset_dir=directory)
+    for split in ("validation", "test"):
+        metrics, bets = notebook.evaluate_split(engine, trained, data, target, payouts, split)
+        assert metrics["race_count"] == len(bets) > 0
+        assert bets["payout_yen"].sum() == bets["hit"].sum() * 700
+    assert (trained.run_dir / "metrics_validation.json").exists()
+    assert (trained.run_dir / "metrics_test.json").exists()
+    with pytest.raises(ValueError, match="期間"):
+        races.with_columns(split=pl.lit("test")).write_parquet(data / "races.parquet")
+        notebook.prepare("v008", {}, 42, data)
