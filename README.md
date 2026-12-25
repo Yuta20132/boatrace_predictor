@@ -16,6 +16,7 @@ uv run --locked --group notebook jupyter lab notebooks/01_omura.ipynb
 
 [大村の実験ノート](notebooks/01_omura.ipynb) で **Run → Run All Cells** を選ぶと、初期設定のv008を学習し、2025年の検証と2026年1〜11月のテストを順に実行します。終了時はターミナルで Control+C を押し、停止を確認します。
 
+- 学習後は [特徴量重要度ノート](notebooks/02_importance.ipynb) を開き、Run All Cells で直近の保存モデルの着順別ランキングを表示できます。過去のモデルは一覧から `RUN` を指定します。再学習は不要です。
 - ステップ1でモデル（v001〜v004、v006〜v008）やLightGBMの設定を変更し、以降を再実行します。
 - 学習と評価を済ませた後はステップ5と7だけで、購入条件と月別収支を再計算できます。テスト結果を見て選んだ条件は別期間での検証が必要です。
 - モデル、期間別予測、指標、購入明細、グラフは `artifacts/notebooks/experiments/<モデル>/<実行ID>/` に保存します。
