@@ -5,9 +5,11 @@ from pathlib import Path
 import polars as pl
 
 from boatrace_predictor.evaluation.feature_importance import feature_importance_rows
+from boatrace_predictor.features.derived import DERIVED_LABELS
 from boatrace_predictor.training.trainer import load_finish_order_models
 
 LABELS = {
+    **DERIVED_LABELS,
     "entry_number": "艇番",
     "rank_number": "選手級別",
     "age": "年齢",

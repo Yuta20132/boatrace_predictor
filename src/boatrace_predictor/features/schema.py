@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from boatrace_predictor.features.derived import DERIVED_LABELS
+
 ID_COLUMNS = ["race_id", "entry_number"]
 
 BASIC_COLUMNS = ["entry_number"]
@@ -155,6 +157,8 @@ def selected_feature_columns(flags: dict[str, bool]) -> list[str]:
         columns.extend(COMMENT_ANALYSIS_COLUMNS)
     if flags.get("wind_components", False):
         columns.extend(WIND_COMPONENT_COLUMNS)
+    if flags.get("derived", False):
+        columns.extend(DERIVED_LABELS)
     # Preserve order while dropping duplicates.
     seen: set[str] = set()
     ordered: list[str] = []

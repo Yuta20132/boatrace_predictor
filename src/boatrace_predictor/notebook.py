@@ -11,6 +11,8 @@ from sqlalchemy.engine import Engine
 from boatrace_predictor.backtesting.conditions import KIND, outcomes, settle, top_tickets
 from boatrace_predictor.config import load_yaml_config
 from boatrace_predictor.experiment_config import load_experiment_config, parse_period
+from boatrace_predictor.features.derived import add_derived_features
+from boatrace_predictor.features.schema import selected_feature_columns
 from boatrace_predictor.pipelines.evaluate import run_evaluate
 from boatrace_predictor.pipelines.train import TrainPipelineResult
 from boatrace_predictor.training.artifacts import new_run_id, write_resolved_config
@@ -25,9 +27,10 @@ def prepare(version: str, params: dict, seed: int, dataset: Path | None = None):
         for name, run in ensemble["model"]["members"].items()
     }
     sources["v001"] = Path(ensemble["dataset"]["races"]).parent
+    sources["v011"] = sources["v008"]
     if version not in sources:
         raise ValueError(f"再学習できるモデルは {list(sources)} です")
-    name = sources[version].parent.name
+    name = "v011_derived" if version == "v011" else sources[version].parent.name
     data = dataset or sources[version]
     config = load_experiment_config(Path("configs/experiments") / f"{name}.yaml")
     files = ["entries.parquet", "features.parquet", "races.parquet"]
@@ -54,6 +57,17 @@ def prepare(version: str, params: dict, seed: int, dataset: Path | None = None):
     run = new_run_id() + "_" + uuid4().hex[:8]
     directory = OUTPUT / "inputs" / run
     directory.mkdir(parents=True)
+    if version == "v011":
+        features = pl.read_parquet(data / "features.parquet")
+        flags = config["features"] | {"derived": False}
+        if features.columns != ["race_id", *selected_feature_columns(flags)]:
+            raise ValueError("v011 の入力には v008 の保存データを指定してください")
+        derived = directory / "dataset"
+        derived.mkdir()
+        for file in ("entries.parquet", "races.parquet"):
+            copyfile(data / file, derived / file)
+        add_derived_features(features).write_parquet(derived / "features.parquet")
+        data = derived
     write_resolved_config(directory / "model.yaml", model | params)
     config["model"]["config"] = str((directory / "model.yaml").resolve())
     path = directory / "experiment.yaml"

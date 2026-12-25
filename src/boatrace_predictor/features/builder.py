@@ -10,6 +10,7 @@ from boatrace_predictor.features.basic import add_basic_features
 from boatrace_predictor.features.boat import add_boat_features
 from boatrace_predictor.features.comment import add_comment_analysis, add_comment_features
 from boatrace_predictor.features.course import add_course_features
+from boatrace_predictor.features.derived import add_derived_features
 from boatrace_predictor.features.exhibition import add_exhibition_features
 from boatrace_predictor.features.interaction import add_interaction_features
 from boatrace_predictor.features.meeting import add_meeting_features
@@ -99,6 +100,9 @@ def build_features(
         work = add_comment_features(work, tables)
     if feature_flags.get("comment_analysis", False):
         work = add_comment_analysis(work, tables)
+
+    if feature_flags.get("derived", False):
+        work = add_derived_features(work)
 
     columns = selected_feature_columns(feature_flags)
     missing_ids = [c for c in ID_COLUMNS if c not in work.columns]

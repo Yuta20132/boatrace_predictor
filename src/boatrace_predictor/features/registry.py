@@ -12,6 +12,7 @@ IMPLEMENTED_FLAGS = frozenset(
         "exhibition",
         "weather",
         "wind_components",
+        "derived",
         "relative",
         "racer_history",
         "course",
