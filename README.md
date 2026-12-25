@@ -22,6 +22,16 @@ uv run --locked --group notebook jupyter lab notebooks/01_omura.ipynb
 - モデル、期間別予測、指標、購入明細、グラフは `artifacts/notebooks/experiments/<モデル>/<実行ID>/` に保存します。
 - この環境の後日取得データを使うローカル実験です。MySQLには接続しません。データはGit管理外です。別環境では `DATASET` に同じ期間・列構成の保存先（entries、features、racesのParquetと、v006ではstart_timing_labels.parquet）を、`PAYOUTS` に確定払戻CSV（race_id、race_date、combination、amount_yen、refund_entries、fetch_id）を指定します。
 
+### 特徴量を選んで比較する
+
+[Jupyter.command](Jupyter.command) から [03_feature_selection.ipynb](notebooks/03_feature_selection.ipynb) を開き、初回は Run All Cells を実行します。既に起動していた場合はサーバーを再起動してください。
+
+1. ② のチェックを変更し、③ のセルだけ再実行します。初期値は v008 の全44列と風速2成分を外した42列です。
+2. 2025年の精度、全件と絞り込み後の回収率、収支、前の試行を比較します。購入条件だけを変更した場合は予測を再利用します。
+3. 選択を固定したら④ で `RUN_TEST = True` にして2026年1〜11月を確認します。
+
+列名・条件・指標・実行IDは `artifacts/notebooks/inputs/<セッションID>/` のCSVに残ります。各モデルは実行IDを使って特徴量重要度ノートからも確認できます。
+
 ## 位置づけ
 
 このリポジトリが担当するのは、データセット作成、特徴量生成、学習、精度評価、推論、バックテストです。主な技術は Python、Polars、LightGBM です。
