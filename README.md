@@ -47,6 +47,12 @@ uv run --locked --group notebook jupyter lab notebooks/01_omura.ipynb
 
 試行244・220・199・49・227・255・214・69の `artifacts/v011_grid/experiments/v011_derived/grid_NNN/{validation,test}.parquet` を読み込みます。これらはGit管理外です。最多票の組番が複数ある場合は除外し、購入は1レース1点100円と仮定します。
 
+### 一致数と予測確率を自動探索する
+
+[06_vote_search.ipynb](notebooks/06_vote_search.ipynb) は05と同じ保存済み予測を使います。初回は Run All Cells、設定変更後は①のパネルを操作して②だけ再実行します。初期値では4〜8票以上、5〜25%の範囲で上下限を1ポイント刻みにした1,050条件を比較します。
+
+2025年に最低購入件数（初期値300件）を満たす条件を回収率順に並べ、上位と各一致数の首位について同じ条件で2026年1〜11月を確認します。全条件・候補・比較表・グラフは `artifacts/notebooks/vote_search/` に保存されます。③で順位を指定すると個別明細を出力できます。
+
 ## 位置づけ
 
 このリポジトリが担当するのは、データセット作成、特徴量生成、学習、精度評価、推論、バックテストです。主な技術は Python、Polars、LightGBM です。
