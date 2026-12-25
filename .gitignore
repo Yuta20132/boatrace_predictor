@@ -24,3 +24,6 @@ artifacts/
 .DS_Store
 .vscode/
 .idea/
+
+# Jupyter
+.ipynb_checkpoints/

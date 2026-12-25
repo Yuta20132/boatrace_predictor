@@ -6,6 +6,21 @@
 
 詳細仕様は [設計書](documet/boatrace_predictor_design.md) を参照してください。設計書の状態は初期設計案であり、ファイル構成・設定・CLIの一部は実装予定の仕様です。
 
+## JupyterLabで学習から評価まで試す
+
+Macでは [Jupyter.command](Jupyter.command) をダブルクリックします。ターミナルから起動する場合はリポジトリ直下で実行します。
+
+```sh
+uv run --locked --group notebook jupyter lab notebooks/01_omura.ipynb
+```
+
+[大村の実験ノート](notebooks/01_omura.ipynb) で **Run → Run All Cells** を選ぶと、初期設定のv008を学習し、2025年の検証と2026年1〜11月のテストを順に実行します。終了時はターミナルで Control+C を押し、停止を確認します。
+
+- ステップ1でモデル（v001〜v004、v006〜v008）やLightGBMの設定を変更し、以降を再実行します。
+- 学習と評価を済ませた後はステップ5と7だけで、購入条件と月別収支を再計算できます。テスト結果を見て選んだ条件は別期間での検証が必要です。
+- モデル、期間別予測、指標、購入明細、グラフは `artifacts/notebooks/experiments/<モデル>/<実行ID>/` に保存します。
+- この環境の後日取得データを使うローカル実験です。MySQLには接続しません。データはGit管理外です。別環境では `DATASET` に同じ期間・列構成の保存先（entries、features、racesのParquetと、v006ではstart_timing_labels.parquet）を、`PAYOUTS` に確定払戻CSV（race_id、race_date、combination、amount_yen、refund_entries、fetch_id）を指定します。
+
 ## 位置づけ
 
 このリポジトリが担当するのは、データセット作成、特徴量生成、学習、精度評価、推論、バックテストです。主な技術は Python、Polars、LightGBM です。
