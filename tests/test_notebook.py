@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from boatrace_predictor import notebook
+from boatrace_predictor.evaluation.importance_report import importance_report
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.train import run_train
 from tests.fixtures.sample_tables import trainable_split_tables, write_tables_to_sqlite
@@ -33,6 +34,16 @@ def test_notebook_local_replay(tmp_path: Path, monkeypatch):
     engine, payouts = notebook.local_payouts(pay)
     cfg, directory, target = notebook.prepare("v008", {"n_estimators": 3, "n_jobs": 1}, 42, data)
     trained = run_train(engine, cfg, artifact_dir=notebook.OUTPUT, dataset_dir=directory)
+    report = importance_report(trained.run_dir)
+    for i, stage in enumerate(("first", "second", "third")):
+        rows = report.filter(pl.col("stage") == stage)
+        assert rows.height == 44 + i
+        assert rows["label"].n_unique() == rows.height
+        assert rows.filter(pl.col("label") == pl.col("feature")).is_empty()
+        assert rows["gain"].is_sorted(descending=True)
+        expected = 100 if rows["gain"].sum() else 0
+        assert rows["gain_pct"].sum() == pytest.approx(expected)
+        assert rows["splits"].min() >= 0
     for split in ("validation", "test"):
         metrics, bets = notebook.evaluate_split(engine, trained, data, target, payouts, split)
         assert metrics["race_count"] == len(bets) > 0
