@@ -63,6 +63,20 @@ def _resolved_config(experiment_path: Path, experiment: dict[str, object]) -> di
     return resolved
 
 
+def model_inputs(available: list[str], selection: list[str] | None) -> list[str]:
+    if selection is None:
+        return available
+    if not isinstance(selection, list) or not selection or not all(
+        isinstance(c, str) for c in selection
+    ):
+        raise ValueError("特徴量を1列以上、列名のリストで指定してください")
+    if len(set(selection)) != len(selection):
+        raise ValueError("特徴量が重複しています")
+    if unknown := set(selection) - set(available):
+        raise ValueError(f"選択できない特徴量: {sorted(unknown)}")
+    return [c for c in available if c in selection]
+
+
 def run_train(
     engine: Engine,
     config_path: Path,
@@ -110,6 +124,9 @@ def run_train(
     if feature_columns != selected_feature_columns(experiment["features"]):
         raise ValueError("dataset feature columns do not match experiment")
     if experiment.get("auxiliary", {}).get("predict_start_timing"):
+        feature_columns.append(SCORE)
+    feature_columns = model_inputs(feature_columns, experiment["model"].get("input_columns"))
+    if SCORE in feature_columns:
         labels = (
             pl.read_parquet(dataset_dir / "start_timing_labels.parquet")
             if dataset_dir is not None
@@ -126,7 +143,6 @@ def run_train(
             seed,
             run_dir / "models",
         )
-        feature_columns.append(SCORE)
     dtypes = {name: str(features.schema[name]) for name in feature_columns}
     train_entries, train_features = select_split_frames(entries, features, "train")
     validation_entries, validation_features = select_split_frames(entries, features, "validation")

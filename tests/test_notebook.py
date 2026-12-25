@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 
 from boatrace_predictor import notebook
 from boatrace_predictor.evaluation.importance_report import importance_report
+from boatrace_predictor.feature_comparison import Comparison
 from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.train import run_train
 from tests.fixtures.sample_tables import trainable_split_tables, write_tables_to_sqlite
@@ -50,6 +51,34 @@ def test_notebook_local_replay(tmp_path: Path, monkeypatch):
         assert bets["payout_yen"].sum() == bets["hit"].sum() * 700
     assert (trained.run_dir / "metrics_validation.json").exists()
     assert (trained.run_dir / "metrics_test.json").exists()
+    comparison = Comparison("v008", pay, {"n_estimators": 3, "n_jobs": 1}, dataset=data)
+    for invalid in ([], ["race_id"], ["actual_st"], ["age", "age"], ["conditioned_first"]):
+        with pytest.raises(ValueError):
+            comparison.compare(invalid)
+    assert not comparison.models
+    result, csv = comparison.compare(["age", "rank_number"], gap=1)
+    assert csv.exists()
+    assert result["columns"].to_list() == [44, 44, 2, 2]
+    assert result["features"][-1] == "rank_number,age"
+    assert result["return_pct"][-1] is None
+    assert result["delta_return_pct"][-1] is None
+    assert result["delta_return_pct"][2] == pytest.approx(
+        result["return_pct"][2] - result["return_pct"][0]
+    )
+    subset = comparison.models["rank_number", "age"]
+    assert set(importance_report(subset.run_dir)["feature"]) == {
+        "rank_number",
+        "age",
+        "conditioned_first",
+        "conditioned_second",
+    }
+    repeat, _ = comparison.compare(["rank_number", "age"], low=0, high=None)
+    assert repeat["run_id"].equals(result["run_id"])
+    assert repeat["bets"][3] == repeat["bets"][2]
+    assert len(comparison.scores) == 2
+    test, _ = comparison.compare(["age", "rank_number"], split="test")
+    assert test["run_id"].equals(result["run_id"])
+    assert len(comparison.scores) == 4
     with pytest.raises(ValueError, match="期間"):
         races.with_columns(split=pl.lit("test")).write_parquet(data / "races.parquet")
         notebook.prepare("v008", {}, 42, data)
