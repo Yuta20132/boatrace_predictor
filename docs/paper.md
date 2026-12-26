@@ -31,3 +31,39 @@ docker compose stop paper
 - 未確定は pending に残し、返還・中止は100円返還。同一取得版の3連単払戻で精算する。確定後の訂正は自動上書きしない。収集DBに履歴を保持すること。停止後でも起動時に未精算分を再照合する。
 - status は戦略別件数と精算済み収支・回収率、モデルの識別子を出力。export は仮想購入分のみ。見送りを含む全予測・特徴量・取得ID・8モデル各120通りの確率は artifacts/paper/paper.sqlite3 の forecasts、購入は bets、精算は results、照合済みと未精算の一覧は history に保存する。
 - 再起動は docker compose restart paper。復旧用バックアップは停止して artifacts/paper 全体をコピーする。フォルダを初期化すると重複防止の履歴も失うので既存台帳を保持する。
+
+## MySQLへの連携
+
+予測サービスは従来どおりSQLiteに記録する。別コンテナ publish が台帳を読み取り専用で開き、10秒ごとに未処理の予測と精算を転送する。連携が停止しても paper は動作を続ける。再起動時に台帳を再走査し、同一予測の重複登録を防ぐ。
+
+1. crawler の migration 010 適用済みの同じDBに管理者が [sql/paper.sql](../sql/paper.sql) を適用する。
+2. .env は予測・照合用の読み取り専用接続のままにする。別の .env.publish（権限600）に PUBLISH_USER と PUBLISH_PASSWORD を設定する。専用ユーザーの権限は下表の5表への SELECT と INSERT に限る。
+3. paper の初期化後に以下を実行する。
+
+```sh
+docker compose up -d --build paper publish
+docker compose ps paper publish
+docker compose logs --tail 20 publish
+```
+
+| 表 | 保存内容 |
+|---|---|
+| prediction_sets | 固定版と四半期版ごとの予測ID、時刻、入力ハッシュ、使用取得ID、欠損 |
+| trifecta_predictions | 8モデルの確率の算術平均、1予測120通り |
+| prediction_evidence | 6艇の番組・展示・展示時気象の非欠損値。予測時点の元行と照合する |
+| paper_decisions | 8モデル個別の全確率、投票、一致条件、見送り理由、戦略別仮想購入額 |
+| paper_settlements | 確定結果の取得ID、精算時刻、結果、仮想購入1件あたりの払戻円 |
+
+予測と判定は同一トランザクションで保存する。予測基準は締切5分前。締切後の初回転送は replay となり公開時刻は NULL。締切直前の処理で期限を超えた場合はロールバックし次回再試行する。通常のAPIは公開済み live だけを返す。SQLiteでの実際の保存時刻は saved_at_utc に残す。全時刻UTC。
+
+run_id は omura-{fixed または quarterly}-mean8-v1-{モデルのSHA256}。API の ADOPTED_RUN_ID が未設定の場合は最新公開版1件がレースの代表になる。版を固定する場合は採用 run_id を指定し、四半期更新時にも見直す。平均確率の順位と各モデルの最多票による購入判定は一致しない場合がある。判定は decision.decisions を参照する。精算は結果公開後に追加する。stakes_yen のキーごとに1件と数え、未精算を外れ扱いしない。
+
+```sql
+SELECT p.prediction_id,p.race_id,p.mode,p.run_id,d.family,p.prediction_at_utc,
+       p.published_at_utc,d.decision,d.stakes_yen,s.outcome,s.returned_per_bet_yen
+FROM prediction_sets p JOIN paper_decisions d USING(prediction_id)
+LEFT JOIN paper_settlements s USING(prediction_id)
+ORDER BY p.prediction_at_utc DESC,d.family LIMIT 20;
+```
+
+boatrace_agent では compose.reader.yaml を使い read-prediction --prediction-id ID で参照する。検証用は --replay を明示する。公開済み予測の解説入力に精算情報は含めない。

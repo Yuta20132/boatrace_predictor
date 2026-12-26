@@ -44,6 +44,33 @@ services:
       retries: 3
       start_period: 60s
 
+  publish:
+    profiles: [publish]
+    image: boatrace_predictor-predictor:latest
+    build: .
+    working_dir: /app
+    entrypoint: ["python", "-m", "boatrace_predictor.paper.publish"]
+    command: ["serve"]
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+      - path: .env.publish
+        required: false
+    networks: [shared]
+    environment:
+      PYTHONPATH: /app/src
+      PYTHONDONTWRITEBYTECODE: "1"
+      POLARS_MAX_THREADS: "2"
+    volumes:
+      - ./src:/app/src:ro
+      - ./artifacts/paper:/app/artifacts/paper:ro
+    healthcheck:
+      test: ["CMD", "python", "-m", "boatrace_predictor.paper.publish", "health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+
 networks:
   shared:
     external: true
