@@ -15,6 +15,35 @@ services:
     environment:
       TZ: Asia/Tokyo
 
+  paper:
+    profiles: [paper]
+    image: boatrace_predictor-predictor:latest
+    build: .
+    working_dir: /app
+    entrypoint: ["python", "-m", "boatrace_predictor.paper"]
+    command: ["serve"]
+    restart: unless-stopped
+    init: true
+    env_file: [.env]
+    networks: [shared]
+    environment:
+      TZ: Asia/Tokyo
+      PYTHONPATH: /app/src
+      PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      POLARS_MAX_THREADS: "2"
+    volumes:
+      - ./src:/app/src:ro
+      - ./configs:/app/configs:ro
+      - ./artifacts/paper:/app/artifacts/paper
+    healthcheck:
+      test: ["CMD", "python", "-m", "boatrace_predictor.paper", "health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+
 networks:
   shared:
     external: true

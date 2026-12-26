@@ -6,6 +6,8 @@
 
 詳細仕様は [設計書](documet/boatrace_predictor_design.md) を参照してください。設計書の状態は初期設計案であり、ファイル構成・設定・CLIの一部は実装予定の仕様です。
 
+大村の仮想購入は [モデル登録・予測・自動精算の運用手順](docs/paper.md) を参照してください。
+
 ## JupyterLabで学習から評価まで試す
 
 Macでは [Jupyter.command](Jupyter.command) をダブルクリックします。ターミナルから起動する場合はリポジトリ直下で実行します。
