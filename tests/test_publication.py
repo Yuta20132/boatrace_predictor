@@ -150,3 +150,16 @@ def test_sync_retries_settlement_once(store):
             assert conn.exec_driver_sql(
                 "SELECT outcome,returned_per_bet_yen FROM paper_settlements"
             ).all() == [("hit", 420)]
+
+
+def test_publish_uses_complete_preview_even_with_newer_partial_and_late_rows(store):
+    engine, row = store
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO entry_previews VALUES (1,2,1,6.4,NULL,NULL),(1,3,1,6.5,1,0.01)"
+        )
+    publish.publish(engine, engine, row, lambda: T)
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT DISTINCT fetch_id FROM prediction_evidence WHERE source_table='entry_previews'"
+        ).all() == [(1,)]

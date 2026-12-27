@@ -181,3 +181,22 @@ def test_model_failure_isolated(db, tmp_path, tables, monkeypatch):
     assert service.process(db, tmp_path, tables, lambda: NOW) == 1
     assert len(ledger.summary(db)) == 3
     assert not db.execute("select * from issues").fetchall()
+
+
+def test_later_empty_preview_does_not_replace_known_boats(db, tmp_path, tables):
+    fetch = tables["source_fetches"].filter(pl.col("id") == 2).with_columns(
+        id=pl.lit(8, dtype=pl.Int64), available_at_utc=pl.lit(NOW)
+    )
+    tables["source_fetches"] = tables["source_fetches"].vstack(fetch)
+    empty = tables["entry_previews"].filter(pl.col("race_id") == 101, pl.col("fetch_id") == 2)
+    empty = empty.with_columns(
+        fetch_id=pl.lit(8, dtype=pl.Int64),
+        exhibition_course=pl.lit(None, dtype=pl.Int64),
+        exhibition_time_sec=pl.lit(None, dtype=pl.Float64),
+        exhibition_st=pl.lit(None, dtype=pl.Float64),
+    )
+    tables["entry_previews"] = tables["entry_previews"].vstack(empty)
+    assert service.process(db, tmp_path, tables, lambda: NOW) == 2
+    inputs = json.loads(db.execute("select inputs from forecasts").fetchone()[0])
+    assert set(inputs["fetch_ids"]) == {1, 2}
+    assert [r["exhibition_course"] for r in inputs["features"]] == list(range(1, 7))

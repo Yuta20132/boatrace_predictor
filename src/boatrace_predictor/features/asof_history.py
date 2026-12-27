@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import polars as pl
 
-from boatrace_predictor.datasets.asof import ensure_datetime_column
+from boatrace_predictor.datasets.asof import complete_preview, ensure_datetime_column
 
 SLOT = ["race_id", "entry_number"]
 CANCELLED = ["cancelled", "canceled", "中止", "不成立"]
@@ -102,9 +102,12 @@ def past_entry_results(
         and "entry_previews" in tables
         and "exhibition_st" in tables["entry_previews"].columns
     ):
-        previews = _versions(tables, "entry_previews").select(
-            *SLOT, "exhibition_st", "available_at_utc"
-        )
+        previews = _versions(tables, "entry_previews")
+        if {"exhibition_course", "exhibition_time_sec"} <= set(previews.columns):
+            # As-of joins must not let a later placeholder hide a complete version.
+            valid = complete_preview()
+            previews = previews.filter(valid | ~valid.cum_max().over(SLOT))
+        previews = previews.select(*SLOT, "exhibition_st", "available_at_utc")
         history = latest(history, previews, SLOT)
     places = tables["entry_results"].rename({"place_code": "finish_place"})
     return (

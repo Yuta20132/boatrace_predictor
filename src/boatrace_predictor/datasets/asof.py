@@ -42,6 +42,15 @@ def ensure_datetime_column(df: pl.DataFrame, column: str) -> pl.DataFrame:
     return df.with_columns(pl.Series(column, parsed, dtype=pl.Datetime))
 
 
+def complete_preview() -> pl.Expr:
+    return (
+        pl.col("exhibition_course").is_between(1, 6)
+        & (pl.col("exhibition_time_sec") > 0)
+        & pl.col("exhibition_time_sec").is_finite()
+        & pl.col("exhibition_st").is_finite()
+    ).fill_null(False)
+
+
 def select_latest_as_of(
     history: pl.DataFrame,
     fetches: pl.DataFrame,
@@ -94,7 +103,11 @@ def select_latest_as_of(
             return empty.with_columns(pl.lit(None).cast(pl.Datetime).alias("available_at_utc"))
         return empty
 
-    selected = eligible.sort(["available_at_utc", "fetch_id"]).unique(
+    # Keep a whole observation, never a mix of fields from different fetches.
+    order = [pl.col("available_at_utc"), pl.col("fetch_id")]
+    if {"exhibition_course", "exhibition_time_sec", "exhibition_st"} <= set(history.columns):
+        order.insert(0, complete_preview())
+    selected = eligible.sort(order).unique(
         subset=keys, keep="last", maintain_order=True
     )
     if keep_available_at:
