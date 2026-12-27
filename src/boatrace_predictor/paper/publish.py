@@ -83,11 +83,16 @@ def evidence(conn, row, inputs, cutoff):
     result = []
     for table in ("race_programs", "race_conditions", *METRICS):
         phase = " AND x.phase='preview'" if table == "race_weather" else ""
+        priority = ""
+        if table == "entry_previews":
+            priority = """CASE WHEN x.exhibition_course BETWEEN 1 AND 6
+                AND x.exhibition_time_sec>0 AND x.exhibition_st IS NOT NULL
+                THEN 1 ELSE 0 END DESC,"""
         rows = conn.execute(
             text(f"""SELECT x.*,f.available_at_utc FROM {table} x
           JOIN source_fetches f ON f.id=x.fetch_id
           WHERE x.race_id=:rid AND f.available_at_utc<=:cutoff {phase}
-          ORDER BY f.available_at_utc DESC,x.fetch_id DESC"""),
+          ORDER BY {priority} f.available_at_utc DESC,x.fetch_id DESC"""),
             params,
         ).mappings()
         latest = {}
