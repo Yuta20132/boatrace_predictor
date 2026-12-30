@@ -1,4 +1,4 @@
-"""Replay the eight saved Omura models at adjustable probability thresholds."""
+"""Replay eight saved models at adjustable probability thresholds."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,10 +29,10 @@ def load_votes(root: Path) -> pl.DataFrame:
     return pl.concat(parts).sort("race_date", "race_number")
 
 
-def collect_votes(frames: dict[int, pl.DataFrame]) -> pl.DataFrame:
-    if set(frames) != set(MODELS):
+def collect_votes(frames: dict[int, pl.DataFrame], *, members=MODELS) -> pl.DataFrame:
+    if len(frames) != 8 or set(frames) != set(members):
         raise ValueError("8モデルすべての予測が必要です")
-    paid = frames[MODELS[0]].select(RESULTS).sort("race_id")
+    paid = frames[members[0]].select(RESULTS).sort("race_id")
     if paid["race_id"].n_unique() != len(paid) or any(paid.null_count().row(0)):
         raise ValueError("レース情報に欠損または重複があります")
     predictions = []

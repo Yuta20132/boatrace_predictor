@@ -1,6 +1,27 @@
-# 大村の仮想購入サービス
+# 場別の自動予測
 
-大村（24）のみ。実投票・外部送信なし。収集 MySQL には読み取り専用で接続する。購入判定は各戦略で独立し、1レースにつき各100円。合算運用の成績ではない。
+## 多摩川の起動準備
+
+[07](../notebooks/07_tamagawa.ipynb)・[08](../notebooks/08_tamagawa_evaluation.ipynb)・[09](../notebooks/09_tamagawa_rolling.ipynb) で準備したモデルを使う。多摩川の仮想購入はノート内の過去検証に限る。サービスは締切5分前までの入力で予測し、専用の `artifacts/paper/venues/05/paper.sqlite3` に記録する。大村用の publish は多摩川の台帳を参照しない。
+
+| 版 | 入力と出力 |
+|---|---|
+| fixed | 2026年1月固定版。出走表・展示・展示時気象を用いる8モデルの平均 |
+| quarterly | 多摩川で選んだ同じ8構成を四半期ごとに再学習 |
+| program | 2026年1月固定の出走表だけのモデル。`--include-program` 指定時に独立して記録 |
+
+次の2コマンドはローカルの台帳確認とCSV出力に使う。履歴を再現する一時台帳と運用台帳は別のため、ノートの実行直後はCSVのヘッダーだけが出力される。
+
+```sh
+uv run --group notebook python -m boatrace_predictor.paper status --stadium 05 --include-program
+uv run --group notebook python -m boatrace_predictor.paper predictions --stadium 05
+```
+
+当日の番組・展示・気象が収集される環境で多摩川だけを起動する場合は `docker compose up -d --build paper-tamagawa` を使う。停止は `docker compose stop paper-tamagawa`。展示値が欠ければ fixed と quarterly は見送り、program は独立に判定する。台帳とモデルは場別で、別の場のモデルを代用しない。
+
+## 大村の仮想購入サービス
+
+既定の paper は大村（24）のみ。実投票・外部送信なし。収集 MySQL には読み取り専用で接続する。購入判定は各戦略で独立し、1レースにつき各100円。合算運用の成績ではない。
 
 | 台帳の戦略名 | モデル | 条件 |
 |---|---|---|

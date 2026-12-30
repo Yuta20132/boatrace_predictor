@@ -7,11 +7,17 @@ from datetime import datetime
 from sqlalchemy import text
 
 from boatrace_predictor.datasets.conditions import parse_withdrawn_entries
+from boatrace_predictor.models.ensemble import ensemble_trifecta
+from boatrace_predictor.models.finish_order.trifecta import TrifectaProbability
+from boatrace_predictor.paper import OMURA
 from boatrace_predictor.repositories.odds import parse_trifecta_combination
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS venue(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ stadium_number INTEGER NOT NULL CHECK(stadium_number BETWEEN 1 AND 24));
 CREATE TABLE IF NOT EXISTS forecasts(
  id INTEGER PRIMARY KEY, race_id INTEGER NOT NULL, day TEXT NOT NULL, number INTEGER NOT NULL,
  family TEXT NOT NULL, version TEXT NOT NULL, cutoff TEXT NOT NULL, deadline TEXT NOT NULL,
@@ -35,11 +41,28 @@ CREATE VIEW IF NOT EXISTS history AS SELECT f.day,f.number,f.family,f.version,f.
 """
 
 
-def connect(root):
+def stadium_number(db):
+    return db.execute("SELECT stadium_number FROM venue WHERE id=1").fetchone()[0]
+
+
+def connect(root, stadium=OMURA):
+    if stadium not in range(1, 25):
+        raise ValueError("stadium must be 1–24")
     root.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(root / "paper.sqlite3", timeout=10)
     db.row_factory = sqlite3.Row
     db.executescript(SCHEMA)
+    with db:
+        # All ledgers without venue metadata that already have rows belong to Omura.
+        db.execute(
+            """INSERT OR IGNORE INTO venue VALUES (1,
+            CASE WHEN EXISTS(SELECT 1 FROM forecasts) OR EXISTS(SELECT 1 FROM issues)
+                 THEN ? ELSE ? END)""",
+            (OMURA, stadium),
+        )
+    if stadium_number(db) != stadium:
+        db.close()
+        raise ValueError("ledger stadium mismatch")
     for table in ("forecasts", "bets", "results"):
         for action in ("UPDATE", "DELETE"):
             db.execute(f"""CREATE TRIGGER IF NOT EXISTS protect_{table}_{action}
@@ -51,7 +74,25 @@ def encode(x):
     return json.dumps(x, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def mean_probabilities(models, family="fixed"):
+    valid = set(models) == {"program"} if family == "program" else len(models) == 8
+    if not valid:
+        raise ValueError("unexpected model count")
+    mean = ensemble_trifecta(
+        [
+            [TrifectaProbability(*map(int, k.split("-")), p) for k, p in dist.items()]
+            for dist in models.values()
+        ]
+    )
+    return [
+        (f"{r.first}-{r.second}-{r.third}", r.probability)
+        for r in sorted(mean, key=lambda r: (-r.probability, r.first, r.second, r.third))
+    ]
+
+
 def save(db, race, family, version, inputs, distributions, decision, clock):
+    if race.get("stadium_number", OMURA) != stadium_number(db):
+        raise ValueError("forecast stadium mismatch")
     key = (str(race["race_date"]), race["race_number"], family)
     cutoff, deadline = race["prediction_at_utc"], race["closed_at_utc"]
     payload = encode(inputs), encode(distributions), encode(decision)
@@ -93,7 +134,7 @@ SELECT rr.fetch_id,rr.result_status,rr.refund_entries,p.combination,p.amount_yen
 FROM races r JOIN race_results rr ON rr.race_id=r.id
 JOIN source_fetches f ON rr.fetch_id=f.id
 LEFT JOIN payouts p ON p.race_id=rr.race_id AND p.fetch_id=rr.fetch_id AND p.bet_type='trifecta'
-WHERE r.stadium_number=24 AND r.race_date=:day AND r.race_number=:number
+WHERE r.stadium_number=:stadium AND r.race_date=:day AND r.race_number=:number
 AND r.id=:race_id AND f.available_at_utc<=:now
 ORDER BY f.available_at_utc DESC,rr.fetch_id DESC
 """)
@@ -142,13 +183,10 @@ def settle(db, engine, now: datetime):
     count = 0
     if not pending:
         return count
+    params = {"now": now.isoformat(sep=" "), "stadium": stadium_number(db)}
     with engine.connect() as conn:
         for bet in pending:
-            data = (
-                conn.execute(RESULT_QUERY, dict(bet) | {"now": now.isoformat(sep=" ")})
-                .mappings()
-                .all()
-            )
+            data = conn.execute(RESULT_QUERY, dict(bet) | params).mappings().all()
             if not data:
                 continue
             fid = data[0]["fetch_id"]

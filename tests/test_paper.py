@@ -29,7 +29,7 @@ def tables():
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
-    monkeypatch.setattr(registry, "load", lambda root, v: (str(v), {}))
+    monkeypatch.setattr(registry, "load", lambda root, v, stadium: (str(v), {}))
     monkeypatch.setattr(
         strategy, "predict", lambda *_: {i: {t: p} for i, (t, p) in enumerate(VOTES)}
     )
@@ -169,7 +169,7 @@ def test_change_after_cutoff_vetoes_purchase(db, tmp_path, tables):
 
 
 def test_model_failure_isolated(db, tmp_path, tables, monkeypatch):
-    def load(root, day):
+    def load(root, day, stadium):
         if day != registry.FIXED:
             raise ValueError("quarter not ready")
         return "fixed", {}
@@ -181,6 +181,86 @@ def test_model_failure_isolated(db, tmp_path, tables, monkeypatch):
     assert service.process(db, tmp_path, tables, lambda: NOW) == 1
     assert len(ledger.summary(db)) == 3
     assert not db.execute("select * from issues").fetchall()
+
+
+def test_separate_venue_forecasts_and_restart(db, tmp_path, tables, monkeypatch):
+    from boatrace_predictor.paper import venue_root
+
+    root = venue_root(tmp_path, 5)
+    assert venue_root(tmp_path, 24) == tmp_path
+    assert root != tmp_path
+    with pytest.raises(ValueError):
+        venue_root(tmp_path, 25)
+    assert service.process(db, tmp_path, tables, lambda: NOW) == 2
+    tables["races"] = tables["races"].with_columns(stadium_number=pl.lit(5))
+    tables["stadiums"] = pl.DataFrame({"stadium_number": [5], "name": ["多摩川"]})
+    other = ledger.connect(root, 5)
+    calls = []
+
+    def load(folder, vintage, stadium):
+        calls.append((folder, stadium))
+        return "tamagawa", {}
+
+    monkeypatch.setattr(registry, "load", load)
+    assert service.process(other, root, tables, lambda: NOW) == 2
+    assert calls == [(root, 5)] * 2
+    assert other.execute("SELECT count(*) FROM bets").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM bets").fetchone()[0] == 3
+    assert service.process(other, root, tables, lambda: NOW) == 0
+    assert service.process(db, tmp_path, tables, lambda: NOW) == 0
+    other.close()
+    with pytest.raises(ValueError, match="stadium mismatch"):
+        ledger.connect(root, 24)
+
+
+def test_model_stadium_mismatch_fails_before_read(tmp_path):
+    folder = registry.path(tmp_path, registry.FIXED)
+    folder.mkdir(parents=True)
+    for legacy in ({}, {"stadium_number": 19}):
+        (folder / "manifest.json").write_text(json.dumps(legacy))
+        with pytest.raises(ValueError, match="wrong stadium"):
+            registry.load(tmp_path, registry.FIXED, 5)
+    with pytest.raises(ValueError, match="invalid stadium ensemble"):
+        registry.check_members([1] * 8, 5)
+
+
+def test_program_forecasts_are_separate_and_do_not_use_previews(tmp_path, tables, monkeypatch):
+    from contextlib import closing
+
+    from boatrace_predictor.models.finish_order.trifecta import (
+        TrifectaProbability,
+        trifecta_combinations,
+    )
+    from boatrace_predictor.paper import program
+
+    class Predictor:
+        def predict_race(self, frame):
+            assert frame.columns == ["race_id", *program.COLUMNS]
+            return [TrifectaProbability(*combo, 1 / 120) for combo in trifecta_combinations()]
+
+    tables["races"] = tables["races"].with_columns(stadium_number=pl.lit(5))
+    tables["race_weather"] = tables["race_weather"].head(0)
+    monkeypatch.setattr(program, "load", lambda root, stadium: ("v1", Predictor()))
+    with closing(ledger.connect(tmp_path, 5)) as db:
+        assert service.process(db, tmp_path, tables, lambda: NOW) == 0
+        assert service.process(db, tmp_path, tables, lambda: NOW, include_program=True) == 1
+        row = db.execute("SELECT * FROM forecasts").fetchone()
+        assert row["family"] == "program"
+        inputs = json.loads(row["inputs"])
+        assert 2 not in inputs["fetch_ids"]
+        assert all(not col.startswith("exhibition_") for col in inputs["features"][0])
+        dist = json.loads(row["probabilities"])
+        assert len(ledger.mean_probabilities(dist, "program")) == 120
+        with pytest.raises(ValueError, match="unexpected model count"):
+            ledger.mean_probabilities(dist, "fixed")
+        assert not ledger.summary(db)
+
+
+def test_program_rejects_missing_entries(tables):
+    tables["entry_programs"] = tables["entry_programs"].slice(1)
+    built = service.build_race_dataset(tables, stadium_numbers=[24], include_labels=False)
+    with pytest.raises(ValueError, match="incomplete_program"):
+        service.inputs(tables, built, built.races.row(0, named=True), program_only=True)
 
 
 def test_later_empty_preview_does_not_replace_known_boats(db, tmp_path, tables):

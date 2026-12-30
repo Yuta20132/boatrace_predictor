@@ -15,7 +15,7 @@ services:
     environment:
       TZ: Asia/Tokyo
 
-  paper:
+  paper: &paper
     profiles: [paper]
     image: boatrace_predictor-predictor:latest
     build: .
@@ -39,6 +39,21 @@ services:
       - ./artifacts/paper:/app/artifacts/paper
     healthcheck:
       test: ["CMD", "python", "-m", "boatrace_predictor.paper", "health"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
+
+  paper-tamagawa:
+    <<: *paper
+    profiles: [tamagawa]
+    command: ["serve", "--stadium", "05", "--include-program"]
+    volumes:
+      - ./src:/app/src:ro
+      - ./configs:/app/configs:ro
+      - ./artifacts/paper/venues/05:/app/artifacts/paper/venues/05
+    healthcheck:
+      test: ["CMD", "python", "-m", "boatrace_predictor.paper", "health", "--stadium", "05"]
       interval: 60s
       timeout: 15s
       retries: 3

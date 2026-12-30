@@ -5,7 +5,6 @@ from math import isfinite
 
 import polars as pl
 
-from boatrace_predictor.backtesting.votes import MODELS
 from boatrace_predictor.models.finish_order.trifecta import validate_trifecta_probs
 
 PORTFOLIOS = {"fixed": ("4-B", "at_least_two"), "quarterly": ("all_three",)}
@@ -54,7 +53,7 @@ def check_inputs(frame):
 
 def predict(models, frame):
     check_inputs(frame)
-    if set(models) != set(MODELS):
+    if len(models) != 8:
         raise ValueError("incomplete ensemble")
     distributions = {}
     for key, predictor in models.items():
