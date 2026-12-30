@@ -12,26 +12,35 @@ import polars as pl
 
 from boatrace_predictor.backtesting.votes import MODELS
 from boatrace_predictor.config import load_yaml_config
+from boatrace_predictor.datasets.builder import build_race_dataset
+from boatrace_predictor.datasets.validator import validate_dataset
+from boatrace_predictor.features.builder import build_features
+from boatrace_predictor.features.derived import DERIVED_LABELS
 from boatrace_predictor.features.schema import selected_feature_columns
 from boatrace_predictor.inference.predictor import TrifectaPredictor
+from boatrace_predictor.paper import OMURA
 from boatrace_predictor.paper.strategy import FLAGS
-from boatrace_predictor.pipelines.build_dataset import run_build_dataset
 from boatrace_predictor.pipelines.predict_job import MODEL_FILES
+from boatrace_predictor.repositories.snapshot import SnapshotRepository
 from boatrace_predictor.training.trainer import save_finish_order_models, train_finish_order_models
 
 FIXED = date(2026, 1, 1)
 BASE = selected_feature_columns(FLAGS | {"derived": False})
-EXTRA = {
-    244: "local_national_win_diff national_third_pct exhibition_st_delta",
-    220: "local_national_win_diff national_third_pct inside_st_margin",
-    199: "exhibition_st_delta inside_win_margin inside_st_margin",
-    49: "national_third_pct course_shift exhibition_st_delta outside_win_margin outside_st_margin",
-    227: "course_shift exhibition_st_delta inside_win_margin",
-    255: "",
-    214: "local_national_win_diff exhibition_st_delta inside_st_margin",
-    69: "national_third_pct exhibition_st_delta inside_win_margin "
-    "inside_st_margin outside_st_margin",
-}
+# v011 trial number is the exclusion mask over the eight derived columns.
+GRID = [
+    BASE + [name for bit, name in enumerate(DERIVED_LABELS) if not mask & (1 << bit)]
+    for mask in range(1 << len(DERIVED_LABELS))
+]
+
+
+def check_members(members, stadium):
+    if (
+        len(members) != 8
+        or len(set(members)) != 8
+        or any(type(i) is not int or i not in range(len(GRID)) for i in members)
+        or (stadium == OMURA and tuple(members) != MODELS)
+    ):
+        raise ValueError("invalid stadium ensemble")
 
 
 def quarter(day):
@@ -42,21 +51,21 @@ def path(root, vintage):
     return root / "models" / vintage.strftime("%Y-%m")
 
 
-def digest(folder):
+def digest(folder, members=MODELS):
     h = hashlib.sha256()
-    for i in MODELS:
+    for i in members:
         for f in MODEL_FILES:
             file = folder / f"{i:03}" / f
             h.update(hashlib.sha256(file.read_bytes()).digest())
     return h.hexdigest()
 
 
-def validate(folder):
+def validate(folder, members=MODELS):
     models = {}
-    for i in MODELS:
+    for i in members:
         predictor = TrifectaPredictor.from_dir(folder / f"{i:03}")
         model = predictor.models
-        if model.feature_columns != BASE + EXTRA[i].split():
+        if model.feature_columns != GRID[i]:
             raise ValueError(f"feature mismatch {i}")
         for j, stage in enumerate([model.first, model.second, model.third]):
             if stage.model.booster.num_feature() != len(model.feature_columns) + j:
@@ -66,31 +75,40 @@ def validate(folder):
 
 
 @lru_cache(maxsize=3)
-def load(root, vintage):
+def load(root, vintage, stadium=OMURA):
     folder = path(root, vintage)
     meta = json.loads((folder / "manifest.json").read_text())
-    if meta["start"] != str(vintage) or digest(folder) != meta["sha256"]:
+    if meta.get("stadium_number", OMURA) != stadium:
+        raise ValueError(f"wrong stadium for model bundle {folder}")
+    members = meta["models"]
+    check_members(members, stadium)
+    if meta["start"] != str(vintage) or digest(folder, members) != meta["sha256"]:
         raise ValueError(f"invalid model bundle {folder}")
-    return meta["sha256"], validate(folder)
+    return meta["sha256"], validate(folder, members)
 
 
-def publish(root, vintage, build):
+def publish(root, vintage, build, stadium=OMURA, members=MODELS):
+    check_members(members, stadium)
     target = path(root, vintage)
     if target.exists():
-        return load(root, vintage)[0]
+        version, models = load(root, vintage, stadium)
+        if list(models) != list(members):
+            raise ValueError("existing model selection differs")
+        return version
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         stage = Path(tmp) / "stage"
         stage.mkdir()
         source = build(stage)
-        validate(stage)
+        validate(stage, members)
         info = dict(
+            stadium_number=stadium,
             start=str(vintage),
             train=str(vintage.replace(year=vintage.year - 4)),
             validation=str(vintage.replace(year=vintage.year - 1)),
-            models=MODELS,
+            models=members,
             source=source,
-            sha256=digest(stage),
+            sha256=digest(stage, members),
         )
         (stage / "manifest.json").write_text(json.dumps(info, indent=2))
         stage.rename(target)
@@ -120,7 +138,17 @@ def bootstrap(root, artifacts, day):
             temp.replace(dest)
 
 
-def training_data(root, engine, vintage):
+def historical(tables, stadium):
+    if set(tables["races"]["stadium_number"]) != {stadium}:
+        raise ValueError("unexpected stadium in history")
+    built = build_race_dataset(tables, stadium_numbers=[stadium], as_of_mode="historical")
+    validate_dataset(built.entries, built.races)
+    if built.entries.is_empty() or set(built.entries["stadium_number"]) != {stadium}:
+        raise ValueError("no history for requested stadium")
+    return built.entries, build_features(built.entries, FLAGS).frame
+
+
+def training_data(root, engine, vintage, stadium=OMURA):
     # Keep the archive immutable. Collector race IDs can collide with archived IDs.
     start = vintage.replace(year=vintage.year - 4)
     validation = vintage.replace(year=vintage.year - 1)
@@ -136,50 +164,69 @@ def training_data(root, engine, vintage):
         "first_place",
         "second_place",
     ]
-    if set(e["stadium_number"]) != {24}:
+    if set(e["stadium_number"]) != {stadium}:
         raise ValueError("wrong archive")
     last = e["race_date"].max()
     e = e.select(fields)
-    if end > last:
-        new = run_build_dataset(
-            engine,
-            Path("configs/experiments/v011_derived.yaml"),
-            as_of_mode="exploratory",
-            start_date=last + timedelta(days=1),
-            end_date=end,
+    if end > last and engine is not None:
+        tables = SnapshotRepository(engine).fetch_dataset_tables(
+            [stadium], last + timedelta(days=1), end
         )
-        if new.entries.is_empty():
-            raise ValueError("no new training data")
-        offset = e["race_id"].max()
-        shift = pl.col("race_id") + offset
-        e = pl.concat([e, new.entries.select(fields).with_columns(shift)], how="vertical_relaxed")
-        f = pl.concat(
-            [f, new.features.select(f.columns).with_columns(shift)], how="vertical_relaxed"
-        )
+        if not tables["races"].is_empty():
+            entries, features = historical(tables, stadium)
+            shift = pl.col("race_id") + e["race_id"].max()
+            e = pl.concat([e, entries.select(fields).with_columns(shift)], how="vertical_relaxed")
+            f = pl.concat(
+                [f, features.select(f.columns).with_columns(shift)], how="vertical_relaxed"
+            )
 
     def split(lo, hi, months):
         rows = e.filter(pl.col("race_date").is_between(lo, hi, closed="left"))
         usable = rows.filter(pl.col("is_trainable"))
         if usable["race_date"].dt.strftime("%Y-%m").n_unique() != months:
             raise ValueError("incomplete training months")
-        if usable.height != 6 * usable["race_id"].n_unique():
+        keys = ["race_id", "entry_number"]
+        data = f.join(rows.select("race_id").unique(), on="race_id", how="semi")
+        boats = usable.group_by("race_id").agg(pl.col("entry_number").sort())
+        if (
+            not (boats["entry_number"] == [1, 2, 3, 4, 5, 6]).all()
+            or usable["finish_place"].null_count()
+            or not data.select(keys).sort(keys).equals(rows.select(keys).sort(keys))
+        ):
             raise ValueError("incomplete training entries")
-        return rows, f.join(rows.select("race_id").unique(), on="race_id", how="semi")
+        return rows, data
 
     return *split(start, validation, 36), *split(validation, vintage, 12)
 
 
-def refresh(root, engine, day):
+def parameters():
+    return load_yaml_config(Path("configs/models/lightgbm.yaml")) | {"n_jobs": 1}
+
+
+def refresh(root, engine, day, stadium=OMURA, *, members=None):
     vintage = quarter(day)
+    params = parameters()
+    if stadium != OMURA and vintage != FIXED:
+        _, fixed = load(root, FIXED, stadium)
+        members = list(fixed)
+        info = json.loads((path(root, FIXED) / "manifest.json").read_text())
+        params = info["source"]["params"]
+    if members is None:
+        if stadium != OMURA:
+            raise ValueError("select the stadium ensemble before training")
+        members = MODELS
 
     def train(stage):
-        e, f, v, w = training_data(root, engine, vintage)
-        params = load_yaml_config(Path("configs/models/lightgbm.yaml")) | {"n_jobs": 1}
-        for i in MODELS:
-            model = train_finish_order_models(e, f, BASE + EXTRA[i].split(), params, 42, v, w)
+        e, f, v, w = training_data(root, engine, vintage, stadium)
+        for i in members:
+            model = train_finish_order_models(e, f, GRID[i], params, 42, v, w)
             save_finish_order_models(model, stage / f"{i:03}")
         return dict(
-            mode="historical", train_rows=len(e), validation_rows=len(v), seed=42, params=params
+            mode="historical",
+            train_races=e.filter(pl.col("is_trainable"))["race_id"].n_unique(),
+            validation_races=v.filter(pl.col("is_trainable"))["race_id"].n_unique(),
+            seed=42,
+            params=params,
         )
 
-    return publish(root, vintage, train)
+    return publish(root, vintage, train, stadium, members)
