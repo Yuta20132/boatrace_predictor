@@ -1,8 +1,20 @@
 # 場別の自動予測
 
-## 多摩川の起動準備
+## 多摩川の3戦略（仮想購入専用）
 
-[07](../notebooks/07_tamagawa.ipynb)・[08](../notebooks/08_tamagawa_evaluation.ipynb)・[09](../notebooks/09_tamagawa_rolling.ipynb) で準備したモデルを使う。多摩川の仮想購入はノート内の過去検証に限る。サービスは締切5分前までの入力で予測し、専用の `artifacts/paper/venues/05/paper.sqlite3` に記録する。大村用の publish は多摩川の台帳を参照しない。
+ミニPCの `~/projects/boatrace_tamagawa_paper` で実行する。Aは従来の厳選条件、Bは乗り替わり補正、Cは水温・モーター整備の複合補正。締切5分前までに通常展示・気象・独自展示が揃った場合に判定し、各戦略1点100円で `ledger/paper.sqlite3` に記録する。大村の公開処理とは独立している。
+
+```sh
+docker compose --env-file ../boatrace_predictor/.env -f compose.tamagawa.yaml up -d --no-build
+docker compose --env-file ../boatrace_predictor/.env -f compose.tamagawa.yaml exec -T paper python -m boatrace_predictor.paper.tamagawa status
+docker compose --env-file ../boatrace_predictor/.env -f compose.tamagawa.yaml stop paper
+```
+
+学習環境でノート36の入力・過去の出力を揃えて `uv run python scripts/export_tamagawa.py` を実行すると、購入判定の一致を検証して `artifacts/tamagawa` を生成する。配備対象はこのディレクトリと `src`、`configs`、`compose.tamagawa.yaml`。台帳は配備対象から除く。全国の基礎履歴は2026年12月30日までで、翌日以降はDBから前日までの結果と展示を追加する。選手の節内調整比較と確認済み機材交換日は学習時点で固定。
+
+## 多摩川の旧サービス（予測のみ）
+
+[07](../notebooks/07_tamagawa.ipynb)・[08](../notebooks/08_tamagawa_evaluation.ipynb)・[09](../notebooks/09_tamagawa_rolling.ipynb) で準備したモデルを使う。この構成では仮想購入を行わない。サービスは締切5分前までの入力で予測し、専用の `artifacts/paper/venues/05/paper.sqlite3` に記録する。大村用の publish は多摩川の台帳を参照しない。
 
 | 版 | 入力と出力 |
 |---|---|

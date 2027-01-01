@@ -1,0 +1,31 @@
+services:
+  paper:
+    image: boatrace_predictor-predictor:latest
+    env_file: [../boatrace_predictor/.env]
+    networks: [shared]
+    working_dir: /app
+    environment:
+      PYTHONPATH: /app/src
+      PYTHONDONTWRITEBYTECODE: "1"
+      POLARS_MAX_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      TZ: Asia/Tokyo
+    entrypoint: ["python", "-m", "boatrace_predictor.paper.tamagawa"]
+    command: ["serve"]
+    init: true
+    restart: unless-stopped
+    volumes:
+      - ./src:/app/src:ro
+      - ./configs:/app/configs:ro
+      - ./artifacts/tamagawa:/app/artifacts/tamagawa:ro
+      - ./ledger:/app/ledger
+    healthcheck:
+      test: ["CMD", "python", "-m", "boatrace_predictor.paper.tamagawa", "health"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+networks:
+  shared:
+    external: true
+    name: ${DOCKER_NETWORK:-yutaxxx_default}
