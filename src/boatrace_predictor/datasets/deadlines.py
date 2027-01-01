@@ -52,7 +52,7 @@ def resolve_prediction_times(
     the prediction time.
     """
     mode = normalize_as_of_mode(as_of_mode)
-    empty_schema = {
+    schema = {
         "race_id": pl.Int64,
         "prediction_at_utc": pl.Datetime,
         "closed_at_utc": pl.Datetime,
@@ -61,7 +61,7 @@ def resolve_prediction_times(
         "deadline_known_before_prediction": pl.Boolean,
     }
     if races.height == 0:
-        return pl.DataFrame(schema=empty_schema)
+        return pl.DataFrame(schema=schema)
 
     versions = _program_versions(programs, fetches) if programs.height else programs.head(0)
     by_race: dict[int, list[dict[str, object]]] = {}
@@ -136,11 +136,4 @@ def resolve_prediction_times(
             }
         )
 
-    return pl.DataFrame(records).with_columns(
-        pl.col("race_id").cast(pl.Int64),
-        pl.col("prediction_at_utc").cast(pl.Datetime),
-        pl.col("closed_at_utc").cast(pl.Datetime),
-        pl.col("closed_at_utc_first").cast(pl.Datetime),
-        pl.col("deadline_changed").cast(pl.Boolean),
-        pl.col("deadline_known_before_prediction").cast(pl.Boolean),
-    )
+    return pl.DataFrame(records, schema=schema)
