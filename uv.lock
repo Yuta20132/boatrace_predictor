@@ -205,7 +205,9 @@ dependencies = [
     { name = "pymysql" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
+    { name = "scipy" },
     { name = "sqlalchemy" },
+    { name = "threadpoolctl" },
     { name = "typer" },
 ]
 
@@ -233,7 +235,9 @@ requires-dist = [
     { name = "pymysql", specifier = ">=1.1.1" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "scikit-learn", specifier = ">=1.6.1" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "sqlalchemy", specifier = ">=2.0.38" },
+    { name = "threadpoolctl", specifier = ">=3.5" },
     { name = "typer", specifier = ">=0.15.2" },
 ]
 
